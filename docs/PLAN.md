@@ -1,0 +1,83 @@
+# mmplayer-android 计划
+
+> 目标：桌面 [mmplayer](https://github.com/BBDXF/mmplayer) 的功能尽量还原到 Android，
+> 体验向 [andyplayer](https://github.com/BBDXF/andyplayer) v0.4.1 看齐。
+> 基座 = andyplayer 源码（squashed 拷入，credit 见 README），播放引擎 ExoPlayer/Media3 → **libmpv**
+> （libmmpv v0.1.0 music profile，audiotrack AO），插件宿主升级到 mmplayer 全套 API，内置 14 个 `mm.*` 插件。
+> 接口合同：[docs/JNI_CONTRACT.md](JNI_CONTRACT.md)。
+
+## 架构
+
+```
+Compose UI（andyplayer 现成屏：库/搜索/播放页/插件/设置 + TV）
+  │ StateFlow
+PlayerConnection ── PlaybackService（MediaSessionCompat：通知/AudioFocus/耳机键/WakeLock）
+  │                      │
+  │               MpvPlayer（泵线程 250ms + wakeup）── JNI 桥 ── libmpv.so（audiotrack）
+  │               队列语义/恢复/failover 全在 Kotlin
+PluginManager（QuickJS Maven AAR，JS 侧免 NDK）
+  │ 沙箱 API = mmplayer 全套（http/storage/env/crypto 全家/description）
+  ├── 14 个 mm.* 插件（dev-plugin 搬入）
+  │                      │ OkHttp（http / config 加密 / header 注入 / 代理）
+Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
+```
+
+## 决策记录
+
+| 决策 | 取值 |
+|---|---|
+| repo / 包名 | `mmplayer-android` / `com.mmplayer.android`（新包名，可与 andyplayer 并存） |
+| 引擎路线 | **MediaSessionCompat 手工**（mpv-android 路线），丢弃 media3 依赖 |
+| QuickJS | HarlonWang AAR `wang.harlon.quickjs:wrapper-android:3.2.3`（四 ABI 现成） |
+| libmpv | libmmpv v0.1.0 发布 tarball，`jniLibs/<abi>/libmpv.so`，SONAME=libmpv.so |
+| NDK | 28.0.13004108（r28）+ SDK cmake 3.22.1 |
+| minSdk | 24（libmmpv 按 API 24 编；andyplayer 原 23） |
+| ABI | arm64-v8a / armeabi-v7a / x86_64 / x86 四分 |
+| 基座 | andyplayer v0.4.1 squashed 拷贝（无历史），README credit |
+
+## 阶段与 Gate
+
+### P0 骨架 + 引擎（进行中）
+- repo 脚手架：拷贝、包名、minSdk 24、NDK/externalNativeBuild 接线、jniLibs、占位桥 ✓
+- lane A：JNI 桥 C 实现（15 个 mpv 函数 + 事件 JSON 序列化 + wakeup 回调）
+- lane B：MpvNative/MpvPlayer/MpvEvent + PlaybackService 重写（MediaSessionCompat + 通知 +
+  AudioFocus + WakeLock + becoming-noisy）+ PlayerConnection 重写（**公开 StateFlow/操作 API 不变**，
+  UI 零改动）+ 队列语义（mmplayer player.ts：seq/loop/one/shuffle 保序还原、enqueue/playNext/
+  removeAt/move/clear/jumpTo）+ QueueStore 移植 + 在线 resolve（getMediaSource → headers/UA/referer →
+  loadfile，备份 URL）+ 去 media3 依赖
+- **Gate**：真机播本地 mp3；息屏续播；通知栏/耳机键控制；AudioFocus（来电闪避）；队列/随机/循环正确。
+
+### P1 插件对齐
+- 宿主 API 补齐：crypto（sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/aesDecrypt/rsaNoPadEncrypt/
+  randomHex）、storage.remove、util.hexEncode/hexDecode、`description` 元数据、UA 对齐
+- 14 个 `mm.*` 插件内置（换掉旧 6 个 `builtin.*` + 示例）
+- URL/粘贴安装（github blob→raw，≤1 MB，30 s）+ description 详情面板
+- **Gate**：bilibili/netease/kugou 各播一首（headers/UA/备份/试听角标）、radio-cn 直播台、navidrome。
+
+### P2 功能补齐
+- 直播恢复（5 次指数退避、30 s 后计数复位）、非直播原位重试一次、错误跳过 ≤3、备份 failover
+- 歌词：评分 0.6·编辑+0.3·歌手+0.1·时长、阈值 0.72、关键词升级、音乐插件 getLyric 优先、
+  手动匹配面板对齐（优先级 手动 > .lrc > 内嵌 > 缓存 > 插件）
+- 拼音搜索（pinyin-data 移植：全拼/首字母/混合/模糊 Latin）
+- 代理（config + 系统 → OkHttp ProxySelector + mpv http-proxy）
+- 在线页 entry 缓存 + generation 计数、onlineQuality 持久化、歌单 online 侧映射对齐
+- 封面：文件夹图回退（cover/folder/front/album × jpg/jpeg/png）
+- 设置/关于/诊断（mpv-version、ffmpeg-version、libmpv 信息）
+- **Gate**：mmplayer 功能清单（桌面摸底报告 §5）逐项过。
+
+### P3 打磨发版
+- TV/平板/edge-to-edge、性能、签名、CI（NDK + libmmpv 钉版 + 分 ABI APK）、
+  README 双语、PLUGIN_API.md 更新
+- **Gate**：release APK 四 ABI split。
+
+## 不搬（桌面专属）
+
+主题/css/zip、tray（→通知）、拖放、CLI 参数、系统边框、键盘快捷键（→TV/D-pad/硬件媒体键）、
+close-to-tray、openPath、插件 ID 迁移（全新安装）、MMPLAYER_* 环境变量。
+
+## 工程事实
+
+- 增量构建参考：桌面 tsc 1.6 s；本仓库 gradle 视机器 1–3 min（全量）。
+- libmpv music .so：arm64 5.0 MB / armv7 4.4 MB / x86_64 5.7 MB / x86 5.1 MB（stripped）。
+- andyplayer APK 8.1 MB（含 QuickJS 四 ABI）→ 新仓库预计 13–16 MB/ABI split。
+- 版本派生：git rev-list/describe，无 tag 时 `0.0.0-dev`；发版打 `v0.1.0` 起。
