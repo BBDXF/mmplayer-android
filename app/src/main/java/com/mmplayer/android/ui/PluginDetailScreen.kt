@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mmplayer.android.plugins.config.*
@@ -65,6 +66,10 @@ fun PluginDetailScreen(vm: AppViewModel, id: String, back: () -> Unit) {
     }
     CenteredColumn(720.dp) {
         ScreenHeader(plugin?.metadata?.name ?: "插件配置", onBack = back)
+        plugin?.metadata?.description?.takeIf { it.isNotBlank() }?.let { description ->
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 8.dp))
+        }
         if (busy || !ready || infoLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (plugin == null) EmptyHint("插件不存在或正在初始化")
         else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {

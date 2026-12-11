@@ -53,7 +53,7 @@ class PlayerConnection(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Lazily created so queue restore / service wiring never needs the native libs. */
-    val engine: MpvPlayer by lazy { MpvPlayer() }
+    val engine: MpvPlayer by lazy { MpvPlayer(proxyResolver = { url -> container.proxyConfig.mpvProxy(url) }) }
     private var engineReady = false
 
     // --- public state (UI contract) -----------------------------------------------------------------

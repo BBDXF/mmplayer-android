@@ -124,8 +124,8 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         install(script)
     }
 
-    /** Install a plugin from a raw script URL; GitHub blob page URLs are rewritten to their raw file URL. */
-    suspend fun installFromUrl(url: String) = withContext(Dispatchers.IO) {
+    /** Install a plugin from a raw script URL; GitHub blob page URLs are rewritten to their raw file URL. Returns the installed plugin's display name. */
+    suspend fun installFromUrl(url: String): String = withContext(Dispatchers.IO) {
         val target = url.trim()
         val scheme = runCatching { java.net.URI(target).scheme?.lowercase() }.getOrNull()
         require(scheme == "http" || scheme == "https") { "插件地址必须是 HTTP/HTTPS" }
@@ -178,7 +178,8 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         finally { ready.complete(Unit) }
     }
 
-    private suspend fun install(script: String, builtin: Boolean = false) = mutex.withLock {
+    /** Installs [script]; returns the plugin's display name (ignored by most callers). */
+    private suspend fun install(script: String, builtin: Boolean = false): String = mutex.withLock {
         require(poisoned.size < 4) { "过多插件运行超时，请重启应用后再导入" }
         val probeId = "import-${System.nanoTime()}"
         val probe = Runtime(probeId, script)
@@ -195,6 +196,7 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         val enabled = if (builtin) _plugins.value.find { it.metadata.id == metadata.id }?.enabled ?: true else true
         persist(_plugins.value.filter { it.metadata.id != metadata.id } + InstalledPlugin(metadata, enabled, builtin))
         log(metadata.id, "信息", "已安装 ${metadata.name} ${metadata.version}")
+        metadata.name
     }
 
     suspend fun setEnabled(id: String, enabled: Boolean) = withContext(Dispatchers.IO) { mutex.withLock {

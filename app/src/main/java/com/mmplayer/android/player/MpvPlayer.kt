@@ -28,7 +28,11 @@ sealed interface EngineState {
  * desktop mod_mpv). All other native calls may come from any thread (mpv locks internally;
  * the contract only requires event draining on the pump thread).
  */
-class MpvPlayer(createOptions: Array<String> = emptyArray()) {
+class MpvPlayer(
+    createOptions: Array<String> = emptyArray(),
+    /** Per-load proxy for the `http-proxy` loadfile opt (scheme-completed), null = direct/unset. */
+    private val proxyResolver: (String) -> String? = { null },
+) {
 
     companion object {
         private const val TAG = "MpvPlayer"
@@ -191,6 +195,12 @@ class MpvPlayer(createOptions: Array<String> = emptyArray()) {
         if (h == 0L) return false
         MpvNative.nativeCommand(h, arrayOf("change-list", "http-header-fields", "clr", ""))
         val opts = mutableListOf<String>()
+        // Desktop player.ts:142 pushes http-proxy as a per-loadfile opt (not set-property);
+        // loadfile opts join with ",", so a comma in the proxy value would corrupt the string.
+        proxyResolver(url)?.let { px ->
+            if (',' !in px) opts += "http-proxy=$px"
+            else Log.w(TAG, "http-proxy skipped: value contains a comma")
+        }
         if (startMs > 0) opts += "start=${seconds(startMs)}"
         for ((key, value) in headers) when {
             key.equals("user-agent", ignoreCase = true) -> opts += "user-agent=${mpvOption(value)}"

@@ -349,7 +349,11 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val progress by vm.container.scanner.progress.collectAsStateWithLifecycle()
     val opening by vm.openingStream.collectAsStateWithLifecycle()
+    val installing by vm.installingPlugin.collectAsStateWithLifecycle()
     var urlDialog by remember { mutableStateOf(false) }
+    var installDialog by remember { mutableStateOf(false) }
+    var proxyDialog by remember { mutableStateOf(false) }
+    var proxyValue by remember { mutableStateOf(vm.container.proxyConfig.raw()) }
     var removing by remember { mutableStateOf<com.mmplayer.android.data.MusicFolder?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.data?.let { uri ->
@@ -383,6 +387,14 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
             item {
                 SettingsGroup("网络") {
                     SettingsRow("打开网络流 / M3U", subtitle = if (opening) "正在加载播放列表…" else "支持 HTTP、HTTPS、HLS 与 M3U 播放列表", icon = AppIcons.Link, enabled = !opening, onClick = { urlDialog = true })
+                    SettingsDivider()
+                    SettingsRow("代理", subtitle = when {
+                        proxyValue.isBlank() -> "未设置 · 跟随系统默认"
+                        proxyValue.equals("none", ignoreCase = true) -> "直连 · 忽略系统代理"
+                        else -> proxyValue
+                    }, icon = AppIcons.Public, onClick = { proxyDialog = true })
+                    SettingsDivider()
+                    SettingsRow("安装插件", subtitle = if (installing) "正在安装…" else "粘贴插件 JS 地址，GitHub blob/raw 均可；插件参考 mmplayer dev-plugin 分支", icon = AppIcons.Extension, enabled = !installing, onClick = { installDialog = true })
                 }
             }
             item {
@@ -406,6 +418,12 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
         }
     }
     if (urlDialog) TextInputDialog("打开网络流/M3U URL", "https://…", "", { urlDialog = false }) { url -> vm.openStream(url); urlDialog = false }
+    if (proxyDialog) TextInputDialog("代理", "http://host:port、host:port 或 socks5://…；none = 强制直连，留空 = 系统默认", proxyValue, { proxyDialog = false }) { value ->
+        vm.container.proxyConfig.set(value)
+        proxyValue = value.trim()
+        proxyDialog = false
+    }
+    if (installDialog) InstallPluginDialog(vm, { installDialog = false })
     removing?.let { folder ->
         AlertDialog(onDismissRequest = { removing = null }, title = { Text("移除文件夹？") }, text = { Text("从音乐库移除「${folder.name}」及关联歌单记录，不会删除原始文件。") },
             confirmButton = { TextButton(onClick = {
@@ -424,6 +442,24 @@ fun TextInputDialog(title: String, label: String, initial: String, dismiss: () -
     var value by remember { mutableStateOf(initial) }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { OutlinedTextField(value, { value = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.tvTextField()) },
         confirmButton = { TextButton(onClick = { confirm(value) }, enabled = value.isNotBlank()) { Text("确定") } }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
+}
+
+/** Plugin install from a URL; stays open with a progress indicator while the install runs. */
+@Composable
+private fun InstallPluginDialog(vm: AppViewModel, dismiss: () -> Unit) {
+    var url by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf(false) }
+    val installing by vm.installingPlugin.collectAsStateWithLifecycle()
+    LaunchedEffect(installing) { if (submitted && !installing) dismiss() }
+    AlertDialog(onDismissRequest = { if (!installing) dismiss() }, title = { Text("安装插件") }, text = {
+        Column {
+            OutlinedTextField(url, { url = it }, label = { Text("插件 URL") }, singleLine = true, enabled = !installing, modifier = Modifier.tvTextField())
+            Text("粘贴插件 JS 地址，GitHub blob/raw 均可；插件参考 mmplayer dev-plugin 分支。仅安装可信插件。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+            if (installing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+        }
+    }, confirmButton = { TextButton(onClick = { submitted = true; vm.installPlugin(url) }, enabled = url.isNotBlank() && !installing) { Text(if (installing) "安装中…" else "安装") } },
+        dismissButton = { TextButton(onClick = dismiss, enabled = !installing) { Text("取消") } })
 }
 
 @Composable

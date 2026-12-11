@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 import com.mmplayer.android.downloads.DownloadManager
 import com.mmplayer.android.library.LibraryScanner
 import com.mmplayer.android.lyrics.LyricsRepository
+import com.mmplayer.android.net.ProxyConfig
+import com.mmplayer.android.net.proxySelector
 import com.mmplayer.android.player.PlayerConnection
 import com.mmplayer.android.player.StreamRepository
 
@@ -29,7 +31,9 @@ class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val database = Room.databaseBuilder(appContext, MusicDatabase::class.java, "mmplayer.db").addMigrations(MIGRATION_1_2).build()
     val dao = database.musicDao()
-    val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+    /** Explicit proxy config ("ui" prefs, key "proxy"); the selector re-reads it per call. */
+    val proxyConfig = ProxyConfig(appContext)
+    val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).proxySelector(proxySelector(proxyConfig)).build()
     val plugins = PluginManager(appContext, http)
     val queueStore = QueueStore(appContext, database.playbackStateDao())
     val scanner = LibraryScanner(appContext, dao)

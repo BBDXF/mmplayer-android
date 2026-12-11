@@ -29,6 +29,8 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
     val query = MutableStateFlow("")
     val message = MutableStateFlow<String?>(null)
     val openingStream = MutableStateFlow(false)
+    /** True while a plugin is being installed from a URL (drives the install dialog state). */
+    val installingPlugin = MutableStateFlow(false)
     /** Search page source: [LOCAL_SOURCE] or a music plugin id. Remembered across restarts. */
     val searchSource = MutableStateFlow(container.uiPrefs.getString("search_source", null) ?: LOCAL_SOURCE)
     val onlinePluginId = MutableStateFlow<String?>(null)
@@ -109,6 +111,18 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
         openingStream.value = true
         try { container.player.play(container.streams.open(url)); message.value = "已打开网络流" }
         finally { openingStream.value = false }
+    }
+    /** Install a plugin from a URL; installFromUrl throws IllegalArgumentException with a Chinese message. */
+    fun installPlugin(url: String) {
+        installingPlugin.value = true
+        viewModelScope.launch {
+            try {
+                val name = container.plugins.installFromUrl(url)
+                message.value = "已安装插件：$name"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { message.value = e.localizedMessage ?: "插件安装失败" }
+            finally { installingPlugin.value = false }
+        }
     }
     fun selectSearchSource(id: String) {
         container.uiPrefs.edit().putString("search_source", id).apply()
