@@ -20,7 +20,6 @@
             </intent-filter>
         </activity>
         <service android:name=".player.PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
-            <intent-filter><action android:name="androidx.media3.session.MediaSessionService" /></intent-filter>
         </service>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" android:exported="false" />
     </application>

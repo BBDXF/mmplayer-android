@@ -52,7 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.Player
+import com.mmplayer.android.player.RepeatMode
 import com.mmplayer.android.data.Song
 import com.mmplayer.android.lyrics.LrcLine
 import com.mmplayer.android.lyrics.LrcParser
@@ -271,7 +271,7 @@ private fun FullPlayerContent(vm: AppViewModel, back: () -> Unit) {
                         IconButton(onClick = { player.previous() }, Modifier.size(56.dp)) { Icon(AppIcons.SkipPrevious, "上一首", Modifier.size(38.dp)) }
                         IconButton(onClick = { player.togglePlay() }, Modifier.focusRequester(playFocus).size(if (wide && !tall) 64.dp else 70.dp).clip(CircleShape).background(Color.White)) { Icon(if (playing) AppIcons.Pause else Icons.Default.PlayArrow, if (playing) "暂停" else "播放", Modifier.size(40.dp), tint = Color(0xFF0D0D12)) }
                         IconButton(onClick = { player.next() }, Modifier.size(56.dp)) { Icon(AppIcons.SkipNext, "下一首", Modifier.size(38.dp)) }
-                        IconButton(onClick = { player.cycleRepeat() }, Modifier.size(52.dp)) { Icon(if (repeat == Player.REPEAT_MODE_ONE) AppIcons.RepeatOne else AppIcons.Repeat, when (repeat) { Player.REPEAT_MODE_ONE -> "单曲循环"; Player.REPEAT_MODE_ALL -> "列表循环"; else -> "循环关闭" }, tint = if (repeat == Player.REPEAT_MODE_OFF) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary) }
+                        IconButton(onClick = { player.cycleRepeat() }, Modifier.size(52.dp)) { Icon(if (repeat == RepeatMode.ONE) AppIcons.RepeatOne else AppIcons.Repeat, when (repeat) { RepeatMode.ONE -> "单曲循环"; RepeatMode.ALL -> "列表循环"; else -> "循环关闭" }, tint = if (repeat == RepeatMode.OFF) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.primary) }
                     }
                 }
                 val lyricsPane: @Composable () -> Unit = {
@@ -344,8 +344,8 @@ fun QueueContent(vm: AppViewModel, modifier: Modifier = Modifier, rowColor: Colo
     val scheme = MaterialTheme.colorScheme
     val mode = when {
         shuffle -> "随机播放"
-        repeat == androidx.media3.common.Player.REPEAT_MODE_ONE -> "单曲循环"
-        repeat == androidx.media3.common.Player.REPEAT_MODE_ALL -> "列表循环"
+        repeat == RepeatMode.ONE -> "单曲循环"
+        repeat == RepeatMode.ALL -> "列表循环"
         else -> "顺序播放"
     }
     // In shuffle mode show the real playback order; list-order editing (move) is disabled there since it wouldn't change what plays next.
