@@ -75,10 +75,17 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
   universal debug 38.4 MB → 单 ABI release 7.6–9.5 MB（libmpv 每 ABI 4.5–5.9 MB 是地板）
 - **Gate**：mmplayer 功能清单（桌面摸底报告 §5）逐项过。
 
-### P3 打磨发版
-- TV/平板/edge-to-edge、性能、签名、CI（NDK + libmmpv 钉版 + 分 ABI APK）、
-  README 双语、PLUGIN_API.md 更新
-- **Gate**：release APK 四 ABI split。
+### P3 打磨发版（✓ 代码完成；0.1.0 发布待真机门 + secrets）
+- ✓ TV/平板/edge-to-edge/性能：侦察核实**早已做完**，零改动——insets 每侧消费一次
+  （PageHeader 顶 / tab 行底 / rail 侧）、LEANBACK_LAUNCHER + banner、自制 tvFocus 全局注入、
+  LazyColumn key 全齐、封面 512px 降采样
+- ✓ 文档：README 双语审计 + PLUGIN_API.md 对齐宿主（crypto 11 函数/util hex/storage.remove/
+  installFromUrl/schema 5/歌词内嵌层/音质解析链）
+- ✓ CI：`.github/workflows/ci.yml`（tag v* + dispatch、NDK 28 + cmake、keystore secret 解码
+  + debug 回退、`-PappVersionName/Code`）+ libmpv `SHA256SUMS` 钉版校验 + `RELEASE_NOTES.md`
+- ✓ 签名：andyplayer 模式——`ANDROID_KEYSTORE_*` env 接线（build.gradle.kts 早有），
+  keystore 走 GitHub secret（四件套），无 secret 时 debug key 回退
+- **Gate**：release APK 四 ABI split ✓（7.6–9.5 MB，minify 后单 dex 3.7 MB）
 
 ## 不搬（桌面专属）
 
