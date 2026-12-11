@@ -7,6 +7,13 @@
 # Host bridge lambdas implement JSCallFunction; keep implementations' call method.
 -keep class * implements com.whl.quickjs.wrapper.JSCallFunction { *; }
 
+# libmmplayer_mpv bridge (docs/JNI_CONTRACT.md + src/main/cpp/bridge.c): JNI_OnLoad does
+# FindClass("com/mmplayer/android/player/MpvNative") and caches the static onMpvWakeup()
+# for mpv's wakeup thread (CallStaticVoidMethod). The native-methods rule above keeps the
+# Java_* entries, but onMpvWakeup() is plain Kotlin with no Java callers — R8 would
+# otherwise remove/rename it and break the wakeup callback.
+-keep class com.mmplayer.android.player.MpvNative { *; }
+
 # Gson: models are (de)serialised reflectively by field name (plugins, QueueSnapshot, secret store).
 -keepattributes Signature, *Annotation*, InnerClasses, EnclosingMethod
 -keep class com.mmplayer.android.plugins.** { <fields>; <init>(...); }
