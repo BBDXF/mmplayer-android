@@ -30,7 +30,7 @@ object LyricMatcher {
     private val punctuation = Regex("[\\s\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e，。！？；：、·…“”‘’《》〈〉「」『』—–]")
     private val bracketChars = Regex("[()\\[\\]（）【】\\s]")
     private val versionNoise = Regex("(?i)^(完整版|高音质|超高音质|高品质|无损|无损音质|官方版?|正式版|动态歌词版?|歌词版|带歌词|高清|mv|官方mv|hq|sq|hi-?res|lyrics?|officialvideo|officialaudio|audio)$")
-    private val artistSeparator = Regex("\\s*(?:/|、|&|;|feat\\.)\\s*", RegexOption.IGNORE_CASE)
+    private val artistSeparator = Regex("\\s*(?:[,，、/;&；])\\s*|\\s+(?:feat\\.?|ft\\.?|and|x)\\s+|\\s{2,}", RegexOption.IGNORE_CASE)
 
     private data class Normalized(val text: String, val versions: List<String>)
 
