@@ -234,12 +234,22 @@ class PlayerConnection(context: Context) {
             // Load failure is deterministic, so no retry here; mid-playback errors still
             // arrive as EndFile(ERROR) → onPlayError.
             val path = resolveLocalPath(song.uri)
-            if (path != null && engine.load(path, startMs)) {
+            if (path == null) {
+                loaded = false
+                _error.value = "无法播放 ${song.title}：本地路径无法解析"
+                sync()
+            } else if (!isReadable(path)) {
+                // Scoped storage: stat can pass while open() is denied — mpv's loadfile
+                // reads the path directly, so playback needs a file-access grant.
+                loaded = false
+                _error.value = "无法播放 ${song.title}：文件不可读，请在 设置 → 音乐库 授予文件访问"
+                sync()
+            } else if (engine.load(path, startMs)) {
                 loaded = true
                 engine.play()
             } else {
                 loaded = false
-                _error.value = "无法播放 ${song.title}：" + (if (path == null) "本地路径无法解析" else "loadfile 失败")
+                _error.value = "无法播放 ${song.title}：loadfile 失败"
                 sync()
             }
         } else {
@@ -274,6 +284,10 @@ class PlayerConnection(context: Context) {
         val base = if (volume.equals("primary", ignoreCase = true)) "/storage/emulated/0" else "/storage/$volume"
         return File(base, docId.substring(sep + 1)).takeIf { it.isFile }?.absolutePath
     }
+
+    /** open() probe: stat can succeed while scoped storage denies the read — that is
+     *  exactly what mpv's loadfile hits before a file-access grant is in place. */
+    private fun isReadable(path: String): Boolean = runCatching { java.io.FileInputStream(path).use { } }.isSuccess
 
     private fun resolveAndLoad(song: Song, startMs: Long, gen: Int) {
         scope.launch {

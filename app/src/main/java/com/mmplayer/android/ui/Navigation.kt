@@ -10,10 +10,11 @@ sealed class Destination(val route: String) {
     data object PluginDetail : Destination("plugin/{id}") {
         fun path(id: String) = "plugin/${Uri.encode(id)}"
     }
-    data object Album : Destination("album/{plugin}/{payload}/{kind?}") {
-        /** [kind] = "playlist" for playlist-type search results, so the detail header can show the playlist name. */
+    data object Album : Destination("album/{plugin}/{payload}/{kind}") {
+        /** [kind] = "playlist" for playlist-type results; defaults to "album". Always emitted
+         *  explicitly — optional `{kind?}` segments proved unreliable in string-route matching. */
         fun path(pluginId: String, album: com.mmplayer.android.plugins.Album, kind: String? = null) =
-            "album/${Uri.encode(pluginId)}/${Uri.encode(com.mmplayer.android.plugins.PluginJson.gson.toJson(album))}" + (kind?.let { "/${Uri.encode(it)}" } ?: "")
+            "album/${Uri.encode(pluginId)}/${Uri.encode(com.mmplayer.android.plugins.PluginJson.gson.toJson(album))}/${Uri.encode(kind ?: "album")}"
     }
     data object Songs : Destination("songs/{kind}/{key}/{title}") {
         fun path(kind: String, key: String, title: String) = "songs/$kind/${Uri.encode(key)}/${Uri.encode(title)}"

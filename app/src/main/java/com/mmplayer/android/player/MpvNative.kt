@@ -3,9 +3,11 @@ package com.mmplayer.android.player
 /**
  * JNI declarations for the libmpv bridge (docs/JNI_CONTRACT.md).
  *
- * Load order: `libmpv.so` first, then `libmmplayer_mpv.so`. The C side caches a static
- * method reference to [onMpvWakeup]; [MpvPlayer] injects the pump-post implementation
- * through [wakeupHook].
+ * Load order: `libmpv.so` first, then `libmmplayer_mpv.so`.
+ * The prebuilt `libmpv.so` links the C++ runtime statically — zero C++ undefined symbols,
+ * no DT_NEEDED on the STL — so no `libc++_shared.so` bundle is required. The C side caches
+ * a static method reference to [onMpvWakeup]; [MpvPlayer] injects the pump-post
+ * implementation through [wakeupHook].
  */
 object MpvNative {
     init {

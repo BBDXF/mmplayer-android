@@ -136,7 +136,8 @@ class MpvPlayer(
         when (event) {
             is MpvEvent.PropertyChange -> when (event.name) {
                 "time-pos" -> onTimePos(event.value)
-                "duration" -> if (!event.value.isJsonNull) _durationMs.value = event.value.asDouble.toLong().coerceAtLeast(0)
+                // mpv reports duration in seconds (like time-pos); the flow is ms.
+                "duration" -> if (!event.value.isJsonNull) _durationMs.value = (event.value.asDouble * 1000).toLong().coerceAtLeast(0)
                 "pause" -> { pauseProp = event.value.asBoolean; refreshState() }
                 "idle-active" -> {
                     idleActive = event.value.asBoolean
@@ -219,8 +220,11 @@ class MpvPlayer(
         return true
     }
 
-    fun play(): Boolean = setProperty("pause", "false")
-    fun pause(): Boolean = setProperty("pause", "true")
+    // Flag properties parse their string via m_option's bool parser, which only accepts
+    // yes/no (empty = yes) — "false"/"true" are rejected with "Invalid parameter for pause
+    // flag" and the set silently fails.
+    fun play(): Boolean = setProperty("pause", "no")
+    fun pause(): Boolean = setProperty("pause", "yes")
     fun togglePlay(): Boolean = if (_state.value.isPlaying) pause() else play()
 
     /** Live streams have no timeline; callers skip seek for them. */
