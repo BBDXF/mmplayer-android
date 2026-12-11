@@ -90,7 +90,6 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         JsonParser.parseString(orderPreferences.getString("order", "[]")).asJsonArray.map { it.asString }
     }.getOrDefault(emptyList()).let { saved -> (saved + DEFAULT_LYRICS_ORDER).distinct() })
     val lyricsOrder = _lyricsOrder.asStateFlow()
-    private val commonScript by lazy { context.assets.open("plugins/lyrics_common.js").bufferedReader().use { it.readText() } }
 
     private fun loadRegistry(): List<InstalledPlugin> = runCatching {
         val type = object : TypeToken<List<InstalledPlugin>>() {}.type
@@ -129,9 +128,7 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         val target = url.trim()
         val scheme = runCatching { java.net.URI(target).scheme?.lowercase() }.getOrNull()
         require(scheme == "http" || scheme == "https") { "插件地址必须是 HTTP/HTTPS" }
-        val rawUrl = Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$").find(target)?.let { match ->
-            "https://raw.githubusercontent.com/${match.groupValues[1]}/${match.groupValues[2]}/${match.groupValues[3]}/${match.groupValues[4]}"
-        } ?: target
+        val rawUrl = rawPluginUrl(target)
         val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
         try {
             httpClient.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
@@ -150,21 +147,8 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         install(out.toString("UTF-8").removePrefix("\uFEFF"))
     }
 
-    suspend fun installSamples() = withContext(Dispatchers.IO) {
-        listOf("example_music.js", "example_lyrics.js").forEach { asset ->
-            install(context.assets.open("plugins/$asset").bufferedReader().use { it.readText() })
-        }
-    }
-
     suspend fun initialize() = withContext(Dispatchers.IO) {
         try {
-            for ((id, asset) in BUILTINS) {
-                try {
-                    val script = context.assets.open("plugins/$asset").bufferedReader().use { it.readText() }
-                    val installed = _plugins.value.find { it.metadata.id == id }
-                    if (installed?.builtin != true || !File(directory, "$id.js").exists() || File(directory, "$id.js").readText() != script) install(script, builtin = true)
-                } catch (e: Exception) { log(id, "错误", "内置插件初始化失败：${e.localizedMessage}"); _message.value = "插件 $id 初始化失败" }
-            }
             // Upgrade metadata of already imported plugins without executing disabled scripts.
             val refreshAll = registry.getInt("metadata_schema", 0) < 5
             for (plugin in _plugins.value.filter { it.enabled && (it.metadata.capabilities.isEmpty() || refreshAll) }) {
@@ -174,27 +158,25 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 mutex.withLock { persist(_plugins.value.map { if (it.metadata.id == id) it.copy(metadata = metadata) else it }) }
             }
             registry.edit().putInt("metadata_schema", 5).commit()
-        } catch (e: Exception) { log("builtin.bilibili", "错误", "初始化失败：${e.localizedMessage}"); _message.value = "插件初始化失败：${e.localizedMessage}" }
+        } catch (e: Exception) { log("plugins", "错误", "初始化失败：${e.localizedMessage}"); _message.value = "插件初始化失败：${e.localizedMessage}" }
         finally { ready.complete(Unit) }
     }
 
     /** Installs [script]; returns the plugin's display name (ignored by most callers). */
-    private suspend fun install(script: String, builtin: Boolean = false): String = mutex.withLock {
+    private suspend fun install(script: String): String = mutex.withLock {
         require(poisoned.size < 4) { "过多插件运行超时，请重启应用后再导入" }
         val probeId = "import-${System.nanoTime()}"
         val probe = Runtime(probeId, script)
         val metadata = try { PluginJson.metadata(probe.call(METADATA_SCRIPT)) }
         catch (e: Exception) { log(probeId, "错误", "导入失败：${e.cause?.localizedMessage ?: e.localizedMessage}"); throw e }
         finally { probe.close() }
-        require(builtin || !metadata.id.startsWith("builtin.")) { "内置插件 id 不允许导入覆盖" }
         require(metadata.id !in poisoned) { "该插件已超时，请重启应用后重试" }
         runtimes.remove(metadata.id)?.close()
         val file = AtomicFile(File(directory, "${metadata.id}.js"))
         val output = file.startWrite()
         try { output.write(script.toByteArray(Charsets.UTF_8)); file.finishWrite(output) }
         catch (e: Exception) { file.failWrite(output); throw e }
-        val enabled = if (builtin) _plugins.value.find { it.metadata.id == metadata.id }?.enabled ?: true else true
-        persist(_plugins.value.filter { it.metadata.id != metadata.id } + InstalledPlugin(metadata, enabled, builtin))
+        persist(_plugins.value.filter { it.metadata.id != metadata.id } + InstalledPlugin(metadata, enabled = true))
         log(metadata.id, "信息", "已安装 ${metadata.name} ${metadata.version}")
         metadata.name
     }
@@ -211,7 +193,6 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
     } }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) { mutex.withLock {
-        require(_plugins.value.none { it.metadata.id == id && it.builtin } && !id.startsWith("builtin.")) { "内置插件只能禁用，不能删除" }
         runtimes.remove(id)?.close()
         configs.clear(id, variables(id))
         persist(_plugins.value.filter { it.metadata.id != id })
@@ -407,8 +388,6 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 check(storage.edit().remove(key).commit()) { "删除插件数据失败" }; "null"
             })
             js.evaluate(HOST_SCRIPT)
-            js.evaluate(commonScript, "lyrics_common.js")
-            js.evaluate(context.assets.open("plugins/config_common.js").bufferedReader().use { it.readText() }, "config_common.js")
             js.evaluate(script, "$id.js")
             js.evaluate("plugin.capabilities = " + CAPABILITIES_SCRIPT)
             return js
@@ -445,9 +424,13 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
     }
 
     companion object {
-        private val DEFAULT_LYRICS_ORDER = listOf("builtin.lyrics.netease", "builtin.lyrics.qq", "builtin.lyrics.kuwo")
-        private val BUILTINS = listOf("builtin.bilibili" to "bilibili.js", "builtin.netease" to "netease.js", "builtin.radio.cn" to "radio_cn.js",
-            "builtin.lyrics.netease" to "lyrics_netease.js", "builtin.lyrics.qq" to "lyrics_qq.js", "builtin.lyrics.kuwo" to "lyrics_kuwo.js")
+        private val DEFAULT_LYRICS_ORDER = listOf("builtin.lyrics.netease", "builtin.lyrics.qq", "builtin.lyrics.kuwo", "mm.lyrics.netease", "mm.lyrics.qq", "mm.lyrics.kuwo")
+        /** Newline-separated paste → trimmed, non-blank, deduplicated URL list (order preserved). */
+        internal fun parsePluginUrls(text: String): List<String> = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        /** GitHub blob page URLs are rewritten to their raw file URL; anything else passes through. */
+        internal fun rawPluginUrl(url: String): String = Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$").find(url)?.let { match ->
+            "https://raw.githubusercontent.com/${match.groupValues[1]}/${match.groupValues[2]}/${match.groupValues[3]}/${match.groupValues[4]}"
+        } ?: url
         private var nativeLoaded = false
         @Synchronized private fun loadNative() {
             if (!nativeLoaded) {

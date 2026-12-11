@@ -124,13 +124,32 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
         try { container.player.play(container.streams.open(url)); message.value = "已打开网络流" }
         finally { openingStream.value = false }
     }
-    /** Install a plugin from a URL; installFromUrl throws IllegalArgumentException with a Chinese message. */
-    fun installPlugin(url: String) {
+    /** Install plugins from pasted text: one URL, or several (one per line, batch). installFromUrl throws IllegalArgumentException with a Chinese message. */
+    fun installPlugin(text: String) {
+        val urls = PluginManager.parsePluginUrls(text)
         installingPlugin.value = true
         viewModelScope.launch {
             try {
-                val name = container.plugins.installFromUrl(url)
-                message.value = "已安装插件：$name"
+                if (urls.size <= 1) {
+                    val name = container.plugins.installFromUrl(urls.first())
+                    message.value = "已安装插件：$name"
+                } else {
+                    val names = mutableListOf<String>(); val failures = mutableListOf<Pair<String, String>>()
+                    for (url in urls) {
+                        runCatching { container.plugins.installFromUrl(url) }
+                            .onSuccess { names += it }
+                            .onFailure { e ->
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                failures += url.substringAfterLast('/').ifBlank { url } to (e.localizedMessage ?: "安装失败")
+                            }
+                    }
+                    val report = StringBuilder("已安装 ${names.size}/${urls.size} 个插件：").append(names.joinToString("、"))
+                    if (failures.isNotEmpty()) {
+                        report.append("；失败 ${failures.size} 个：").append(failures.take(3).joinToString("、") { "${it.first} — ${it.second}" })
+                        if (failures.size > 3) report.append(" 等")
+                    }
+                    message.value = report.toString()
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { message.value = e.localizedMessage ?: "插件安装失败" }
             finally { installingPlugin.value = false }

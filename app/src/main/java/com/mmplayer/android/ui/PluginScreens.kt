@@ -48,8 +48,6 @@ fun PluginSettings(vm: AppViewModel, openDetail: (String) -> Unit = {}) {
         SettingsGroup("插件", hint = "插件可访问网络并执行 JavaScript，仅导入可信来源。") {
             SettingsRow("导入 .js 插件", icon = AppIcons.UploadFile, enabled = !busy, onClick = { context.safeLaunch { picker.launch(arrayOf("*/*")) } })
             SettingsDivider()
-            SettingsRow("安装示例插件", icon = AppIcons.Extension, enabled = !busy, onClick = { vm.action { busy = true; try { vm.container.plugins.installSamples(); vm.message.value = "示例插件已安装" } finally { busy = false } } })
-            SettingsDivider()
             SettingsRow("全部插件日志", subtitle = "含导入失败记录", icon = AppIcons.Description, onClick = { viewed = "*" })
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
@@ -104,7 +102,7 @@ private fun PluginBlock(vm: AppViewModel, plugin: InstalledPlugin, priority: Int
         FlowRow(Modifier.padding(start = 56.dp, end = 8.dp, bottom = 4.dp)) {
             TextButton(onClick = { openDetail(plugin.metadata.id) }) { Text("配置 / 登录") }
             TextButton(onClick = { viewLog(plugin.metadata.id) }) { Text("日志") }
-            if (!plugin.builtin) TextButton(onClick = { delete(plugin) }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { delete(plugin) }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             if (plugin.metadata.type == "lyrics") {
                 TextButton(onClick = { vm.action { vm.container.plugins.moveLyrics(plugin.metadata.id, -1) } }, enabled = priority > 0) { Text("上移") }
                 TextButton(onClick = { vm.action { vm.container.plugins.moveLyrics(plugin.metadata.id, 1) } }, enabled = priority < lyricsPlugins.lastIndex) { Text("下移") }
