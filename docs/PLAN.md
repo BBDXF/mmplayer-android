@@ -3,7 +3,8 @@
 > 目标：桌面 [mmplayer](https://github.com/BBDXF/mmplayer) 的功能尽量还原到 Android，
 > 体验向 [andyplayer](https://github.com/BBDXF/andyplayer) v0.4.1 看齐。
 > 基座 = andyplayer 源码（squashed 拷入，credit 见 README），播放引擎 ExoPlayer/Media3 → **libmpv**
-> （libmmpv v0.1.0 music profile，audiotrack AO），插件宿主升级到 mmplayer 全套 API，内置 14 个 `mm.*` 插件。
+> （libmmpv v0.1.0 music profile，audiotrack AO），插件宿主升级到 mmplayer 全套 API，
+> 插件经 URL 安装（源 = 桌面 dev-plugin 分支，不随包分发）。
 > 接口合同：[docs/JNI_CONTRACT.md](JNI_CONTRACT.md)。
 
 ## 架构
@@ -17,7 +18,7 @@ PlayerConnection ── PlaybackService（MediaSessionCompat：通知/AudioFocus
   │               队列语义/恢复/failover 全在 Kotlin
 PluginManager（QuickJS Maven AAR，JS 侧免 NDK）
   │ 沙箱 API = mmplayer 全套（http/storage/env/crypto 全家/description）
-  ├── 14 个 mm.* 插件（dev-plugin 搬入）
+  ├── mm.* 插件（URL 安装自 dev-plugin 分支；随包内置 6 个）
   │                      │ OkHttp（http / config 加密 / header 注入 / 代理）
 Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 ```
@@ -34,10 +35,11 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 | minSdk | 24（libmmpv 按 API 24 编；andyplayer 原 23） |
 | ABI | arm64-v8a / armeabi-v7a / x86_64 / x86 四分 |
 | 基座 | andyplayer v0.4.1 squashed 拷贝（无历史），README credit |
+| 插件分发 | 不随包；URL 安装（源 = 桌面 dev-plugin 分支，blob→raw 改写） |
 
 ## 阶段与 Gate
 
-### P0 骨架 + 引擎（进行中）
+### P0 骨架 + 引擎（代码完成；真机门待过）
 - repo 脚手架：拷贝、包名、minSdk 24、NDK/externalNativeBuild 接线、jniLibs、占位桥 ✓
 - lane A：JNI 桥 C 实现（15 个 mpv 函数 + 事件 JSON 序列化 + wakeup 回调）
 - lane B：MpvNative/MpvPlayer/MpvEvent + PlaybackService 重写（MediaSessionCompat + 通知 +
@@ -47,11 +49,11 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
   loadfile，备份 URL）+ 去 media3 依赖
 - **Gate**：真机播本地 mp3；息屏续播；通知栏/耳机键控制；AudioFocus（来电闪避）；队列/随机/循环正确。
 
-### P1 插件对齐
+### P1 插件对齐（代码完成；真机门待过）
 - 宿主 API 补齐：crypto（sha1/sha256/sha512/hmacSha1/hmacSha256/aesEncrypt/aesDecrypt/rsaNoPadEncrypt/
-  randomHex）、storage.remove、util.hexEncode/hexDecode、`description` 元数据、UA 对齐
-- 14 个 `mm.*` 插件内置（换掉旧 6 个 `builtin.*` + 示例）
-- URL/粘贴安装（github blob→raw，≤1 MB，30 s）+ description 详情面板
+  randomHex）、storage.remove、util.hexEncode/hexDecode、`description` 元数据、UA 对齐 ✓
+- URL 安装（github blob→raw，≤1 MB，30 s）+ description 详情面板 + 代理 config 层 ✓
+  插件**不随包**：源 = 桌面 dev-plugin 分支（`plugins/<name>.js`），随包保留 6 内置 + 2 示例
 - **Gate**：bilibili/netease/kugou 各播一首（headers/UA/备份/试听角标）、radio-cn 直播台、navidrome。
 
 ### P2 功能补齐
@@ -59,7 +61,7 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 - 歌词：评分 0.6·编辑+0.3·歌手+0.1·时长、阈值 0.72、关键词升级、音乐插件 getLyric 优先、
   手动匹配面板对齐（优先级 手动 > .lrc > 内嵌 > 缓存 > 插件）
 - 拼音搜索（pinyin-data 移植：全拼/首字母/混合/模糊 Latin）
-- 代理（config + 系统 → OkHttp ProxySelector + mpv http-proxy）
+- 代理：config 层已随 P1 ✓（OkHttp ProxySelector + mpv http-proxy）；Android 无 WinHTTP/PAC，系统层无剩余工作
 - 在线页 entry 缓存 + generation 计数、onlineQuality 持久化、歌单 online 侧映射对齐
 - 封面：文件夹图回退（cover/folder/front/album × jpg/jpeg/png）
 - 设置/关于/诊断（mpv-version、ffmpeg-version、libmpv 信息）
