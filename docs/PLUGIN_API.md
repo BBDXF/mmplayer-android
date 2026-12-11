@@ -8,7 +8,9 @@
 
 URL 安装（`installFromUrl`）只接受 HTTP/HTTPS：`github.com/<owner>/<repo>/blob/<ref>/<path>` 链接自动改写为 `raw.githubusercontent.com` 直链，raw/gist 链接原样通过；下载 30 秒超时、同样限 1 MB、去 BOM，之后走与 SAF 导入完全相同的验证与落盘。
 
-APK 不再捆绑任何插件脚本（桌面策略：发行版不带插件），参考源是 mmplayer 仓库的 `dev-plugin` 分支（`plugins/<name>.js`），由用户手动导入。导入路径两条：SAF 选择 `.js` 文件（如上），或「安装插件」对话框粘贴 URL——每行一个地址即可批量安装，逐个安装并汇总成功/失败。旧版本的内置 `builtin.*` 条目（哔哩哔哩、网易云、国内电台、三个歌词来源）仍留在私有插件目录与注册表中，继续工作、显示「内置」标记，并且和其他插件一样可删除；无迁移代码。仓库内 `src/test/resources/plugins/` 保留一套脚本（含 example_music.js / example_lyrics.js 示例），仅供 JVM Rhino 测试，不打包进 APK。
+APK 不再捆绑任何插件脚本——宿主是纯求值器，`assets/plugins/` 目录整体移除，连两个公共库（`lyrics_common.js`/`config_common.js`）也只作为 JVM 测试 fixture 存在（桌面策略：发行版不带插件），参考源是 mmplayer 仓库的 `dev-plugin` 分支（`plugins/<name>.js`），由用户手动导入。导入路径两条：SAF 选择 `.js` 文件（如上），或「安装插件」对话框粘贴 URL——每行一个地址即可批量安装，逐个安装并汇总成功/失败。仓库内 `src/test/resources/plugins/` 保留一套脚本（含 example_music.js / example_lyrics.js 示例与两个公共库），仅供 JVM Rhino 测试，不打包进 APK。
+
+旧版遗留：v0.1.1-pre.2 及更早的安装以 `builtin.*` 条目（哔哩哔哩、网易云、国内电台、三个歌词来源）播种，其 filesDir 副本由旧宿主写入、依赖宿主的 JS 注入；更新后脚本仍能求值（对公共库的引用都在函数体内），但搜索/播放/取歌词时抛 ReferenceError、错误进插件日志；条目留在注册表中显示「内置」标记、和其他插件一样可删除——删除后从 dev-plugin 分支重新导入对应的 `mm.*` 脚本即可，无自动迁移。（`builtin.radio.cn` 不引用公共库，继续工作。）
 
 ```js
 var plugin = {
@@ -151,7 +153,7 @@ getMediaSource(song, qualityId) // qualityId 缺省/null 表示最高可用
 
 ## 内置哔哩哔哩插件
 
-哔哩哔哩不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/bilibili.js`，id `mm.bilibili`）分发，由用户按 URL（单个或批量，设置 → 插件）或 SAF 文件导入；仓库内 `src/test/resources/plugins/bilibili.js` 副本仅供 JVM Rhino 测试。旧安装保留的内置条目 id 为 `builtin.bilibili`，留在私有插件目录继续工作，显示「内置」标记，可禁用也可删除。接口实现参考 [AprDeci/bili-music](https://github.com/AprDeci/bili-music) 的公开接口流程，采用本项目独立 ES5 实现。
+哔哩哔哩不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/bilibili.js`，id `mm.bilibili`）分发，由用户按 URL（单个或批量，设置 → 插件）或 SAF 文件导入；仓库内 `src/test/resources/plugins/bilibili.js` 副本仅供 JVM Rhino 测试。旧安装保留的内置条目 id 为 `builtin.bilibili`，留在私有插件目录并显示「内置」标记，但其脚本副本依赖旧宿主注入的 `configTools`，更新后搜索/播放时报未定义——删除并重新导入 `mm.bilibili`（见「格式与安装」）。接口实现参考 [AprDeci/bili-music](https://github.com/AprDeci/bili-music) 的公开接口流程，采用本项目独立 ES5 实现。
 
 - 推荐：「音乐排行」先请求 ranking/v2（rid=1003），失败降级旧 region（rid=3），再次失败降级热门；「热门」使用 popular，分页 20 项。
 - 单曲/视频专辑搜索：WBI search/type，order=totalrank；移除标题 HTML 高亮、补全协议相对封面、识别秒数/分秒时长。专辑搜索中输入 `mid:数字` 或 UP 主页 URL 可以列出 UP 合集。
@@ -264,7 +266,7 @@ storage.remove('counter');             // 删除单个键；再 get 返回 null
 
 ### 共享脚本与测试宿主
 
-每个 QuickJS 上下文在插件脚本之前依次执行 `lyrics_common.js`（歌词/LRC 解析与译文合并工具）与 `config_common.js`（内部 Cookie 工具，主机库，不是可导入插件）。`configTools.mergeCookies(base, user)` 按分号 cookie-pair 合并：容忍 `Cookie:` 前缀与换行，用户同名键覆盖基础键，键序保留首次出现顺序，键区分大小写、值中 `=` 保留。插件用它把用户粘贴的登录 Cookie 与自身基础 Cookie（buvid3/buvid4、os/appver/NMTID 等）合并后再发请求。
+宿主是纯求值器（对齐桌面 `mod_plugin.cpp`）：每个 QuickJS 上下文只执行插件文件本身，主机仅安装原生全局（env/crypto/util/http/storage/console/log），不再注入任何 JS 库。因此插件脚本必须完全自包含——内联自己的 `lyricTools`/`configTools` 辅助（dev-plugin 分支约定）——同一文件在桌面与 Android 上都能运行。`lyrics_common.js`（歌词/LRC 解析与译文合并工具）与 `config_common.js`（内部 Cookie 工具，不是可导入插件）只作为 JVM 测试 fixture 保留在 `src/test/resources/plugins/`，由 Rhino harness 注入测试上下文（模拟宿主提供的辅助）。`configTools.mergeCookies(base, user)` 按分号 cookie-pair 合并：容忍 `Cookie:` 前缀与换行，用户同名键覆盖基础键，键序保留首次出现顺序，键区分大小写、值中 `=` 保留。插件用它把用户粘贴的登录 Cookie 与自身基础 Cookie（buvid3/buvid4、os/appver/NMTID 等）合并后再发请求。
 
 JVM 测试用 Rhino 经 `PluginScriptHarness` 执行实际插件脚本（`src/test/resources/plugins/`）：安全 scope（无 Java 包、无网络），注入与宿主同实现的 `util`（4 个）与 `crypto`（11 个）、内存 `storage`、`envData`/`env`、收集到数组的 `console`、默认抛 `Unmocked HTTP` 的 `http.get/post`，以及 `form()`/`response()` 辅助；同样预载 lyrics_common.js 与 config_common.js。参数语义对齐桌面 C++：字符串参数一律 str() 化，可选参数仅 undefined 视为缺省（显式 null 变 `"null"`）。Rhino 不进 APK。
 
@@ -318,7 +320,7 @@ util.hexDecode('e99f...'); // hex（大小写均可，偶数长度）-> UTF-8；
 
 ### 内置网易云音乐
 
-网易云音乐不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/netease.js`，id `mm.netease`）分发，按 URL（单个或批量）或 SAF 文件导入；仓库内 `src/test/resources/plugins/netease.js` 副本仅供 JVM Rhino 测试。旧安装的内置条目 id 为 `builtin.netease`，保留并继续工作，可禁用也可删除。使用 music.163.com 公开未加密 API，UA Mozilla/5.0、网易云 Referer、form-urlencoded、基础 Cookie `os=pc; appver=2.9.7; NMTID=0`；可手动粘贴登录 Cookie，但不提供网页登录或解锁。
+网易云音乐不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/netease.js`，id `mm.netease`）分发，按 URL（单个或批量）或 SAF 文件导入；仓库内 `src/test/resources/plugins/netease.js` 副本仅供 JVM Rhino 测试。旧安装保留的内置条目 id 为 `builtin.netease`，留在私有插件目录并显示「内置」标记，但其脚本副本依赖旧宿主注入的公共库，更新后搜索/播放/歌词时报未定义——删除并重新导入 `mm.netease`（见「格式与安装」）。使用 music.163.com 公开未加密 API，UA Mozilla/5.0、网易云 Referer、form-urlencoded、基础 Cookie `os=pc; appver=2.9.7; NMTID=0`；可手动粘贴登录 Cookie，但不提供网页登录或解锁。
 
 - 推荐歌单/排行榜返回 albums，搜索 type 1/10/1000 对应 song/album/playlist。
 - 歌单详情获取 trackIds，每页 100 首用 song/detail 补全，再按原 trackIds 顺序排列；专辑按 album/{id} 返回的 songs 分页。
@@ -329,9 +331,9 @@ util.hexDecode('e99f...'); // hex（大小写均可，偶数长度）-> UTF-8；
 
 ### 内置歌词来源、匹配与翻译
 
-歌词来源同样是可导入插件（`dev-plugin` 分支 `lyrics-netease.js` / `lyrics-qq.js` / `lyrics-kuwo.js`，id `mm.lyrics.netease` / `mm.lyrics.qq` / `mm.lyrics.kuwo`）。默认优先级为 builtin.lyrics.netease → builtin.lyrics.qq → builtin.lyrics.kuwo（旧安装的内置条目，legacy id 在前）其后 mm.lyrics.*（新导入），均启用。设置可上移/下移/启停，顺序持久保存；导入的插件可自由调整。lyrics_common.js 仍是主机库（仅解析工具，所有上下文预载），不是单独的可导入插件。
+歌词来源同样是可导入插件（`dev-plugin` 分支 `lyrics-netease.js` / `lyrics-qq.js` / `lyrics-kuwo.js`，id `mm.lyrics.netease` / `mm.lyrics.qq` / `mm.lyrics.kuwo`）。默认优先级为 builtin.lyrics.netease → builtin.lyrics.qq → builtin.lyrics.kuwo（旧安装的内置条目，legacy id 在前）其后 mm.lyrics.*（新导入），均启用。设置可上移/下移/启停，顺序持久保存；导入的插件可自由调整。旧安装的三个 `builtin.lyrics.*` 条目依赖旧宿主注入的 `lyricTools`，更新后取歌词时报未定义——删除并重新导入 `mm.lyrics.*` 版本（见「格式与安装」）。lyrics_common.js 不再是主机库：它与 config_common.js 只作为 JVM 测试 fixture 保留，各歌词插件内联自己的 `lyricTools` 副本（dev-plugin 约定），都不是单独的可导入插件。
 
-评分在主机（`lyrics/LyricMatcher.kt`）统一进行；共享脚本 lyrics_common.js 只提供 JSON/LRC 解析与译文合并等工具。小写/标点标准化，括号中的 Live、伴奏等版本单独记录（「完整版 / 无损 / MV」等宣传词不算版本）。评分：0.6 标题编辑距离相似度 + 0.3 多歌手交集比例 + 0.1 时长相似度；任一方缺歌手或时长时该项按中性 0.5 计；已知时长差超过 10 秒直接拒绝。候选的歌名和歌手（均至少 2 字）都原样出现在原始标题中时，至少计 0.9 + 0.1×时长分（用于「周传雄《黄昏》完整版」、B 站标题）。版本不同在所有情况下扣 0.2，接受阈值 0.72。它是启发式，仍可能误匹配翻唱/重名版本。
+评分在主机（`lyrics/LyricMatcher.kt`）统一进行；lyrics_common.js 脚本只提供 JSON/LRC 解析与译文合并等工具。小写/标点标准化，括号中的 Live、伴奏等版本单独记录（「完整版 / 无损 / MV」等宣传词不算版本）。评分：0.6 标题编辑距离相似度 + 0.3 多歌手交集比例 + 0.1 时长相似度；任一方缺歌手或时长时该项按中性 0.5 计；已知时长差超过 10 秒直接拒绝。候选的歌名和歌手（均至少 2 字）都原样出现在原始标题中时，至少计 0.9 + 0.1×时长分（用于「周传雄《黄昏》完整版」、B 站标题）。版本不同在所有情况下扣 0.2，接受阈值 0.72。它是启发式，仍可能误匹配翻唱/重名版本。
 
 - 网易云：search/get 候选 → song/lyric 原文/译文。
 - QQ：musicu 搜索检查 req.code，失败降级 client_search_cp；JSONP 仅截取/JSON.parse，不 eval；解码 HTML entities 和未遵守 nobase64=1 的 Base64 返回。
