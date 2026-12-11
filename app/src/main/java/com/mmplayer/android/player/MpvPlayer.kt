@@ -136,7 +136,8 @@ class MpvPlayer(
         when (event) {
             is MpvEvent.PropertyChange -> when (event.name) {
                 "time-pos" -> onTimePos(event.value)
-                "duration" -> if (!event.value.isJsonNull) _durationMs.value = event.value.asDouble.toLong().coerceAtLeast(0)
+                // mpv reports duration in seconds (like time-pos); the flow is ms.
+                "duration" -> if (!event.value.isJsonNull) _durationMs.value = (event.value.asDouble * 1000).toLong().coerceAtLeast(0)
                 "pause" -> { pauseProp = event.value.asBoolean; refreshState() }
                 "idle-active" -> {
                     idleActive = event.value.asBoolean
