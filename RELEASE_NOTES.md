@@ -1,13 +1,15 @@
-# mmplayer-android 0.1.1-pre.4
+# mmplayer-android 0.1.1-pre.5
 
 ## 中文
 
-- 图标统一：启动器图标换成桌面版 mmplayer 品牌图（蓝渐变圆角矩形 + 白色双音符）——adaptive（API 26+）+ 圆标 + 5 密度桶；通知小图标改白；TV banner 从「安迪音乐」重渲为 mmplayer
-- 搭车 pre.3：插件去内置 + 批量 URL 导入（纯求值器宿主）
+- 插件能力守卫：来源插件缺方法时降级为空结果，不再炸 `undefined.apply` 错误——没有「推荐」的源（Audius / Invidious / 酷我 / Navidrome / QQ音乐 / Radio Browser）打开标签页静默空态 +「该来源不提供推荐」；歌词源同理（缺 getLyric 直接落到歌词插件）
+- 图标统一（搭车 pre.4）：启动器 adaptive + 圆标 + 5 密度桶、通知白图标、TV banner 重渲为 mmplayer 品牌
+- 0.1.1-pre.3 基础：插件去内置 + 批量 URL 导入（纯求值器宿主）
 
 ## English
 
-- Unified branding: launcher icon now the desktop mmplayer art (blue-gradient rounded square + white beamed notes) — adaptive (API 26+), round variant and 5 density buckets; notification small icon turned white; TV banner re-rendered from "Andy Player" to mmplayer
+- Plugin capability guards: a missing plugin method now degrades to an empty result instead of an `undefined.apply` TypeError — sources without recommendations (Audius / Invidious / Kuwo / Navidrome / QQ Music / Radio Browser) open to a quiet empty state with the "no recommendations" hint; same for lyrics (no getLyric → falls through to lyrics plugins)
+- Unified branding (carried from 0.1.1-pre.4): adaptive launcher icon + round variant + 5 density buckets, white notification icon, TV banner re-rendered with the mmplayer brand
 - Carried over from 0.1.1-pre.3: plugin unbundling + batch URL import (pure-evaluator host)
 
 ## Disclaimer
