@@ -53,7 +53,7 @@ fun AlbumCard(album: Album, open: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 fun AlbumDetailScreen(root: AppViewModel, pluginId: String, initial: Album, back: () -> Unit) {
-    val vm: AlbumViewModel = viewModel(factory = AlbumViewModel.Factory(root.container, pluginId, initial))
+    val vm: AlbumViewModel = viewModel(factory = AlbumViewModel.Factory(root.container, root.onlineCache, pluginId, initial))
     val album by vm.album.collectAsStateWithLifecycle()
     val songs by vm.songs.collectAsStateWithLifecycle()
     val albums by vm.albums.collectAsStateWithLifecycle()

@@ -46,20 +46,28 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
     val downloadFolderRequest = MutableStateFlow<Song?>(null)
     private var pendingDownloads: List<Song> = emptyList()
     val downloads = container.downloads.infos.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    private var page = 0
+    /** Per-key online list cache shared with album detail screens (desktop `entries` map, onlinepage.tsx:113-120). */
+    val onlineCache = OnlineEntryCache()
+    /** Entry currently shown by the online list; [OnlineStatus.LOADING] of the previous one is reset on switch. */
+    private var onlineEntry: OnlineEntry? = null
     private var onlineGeneration = 0
     private var onlineJob: Job? = null
+    /** Recommend categories per plugin, so switching sources back does not re-request (desktop `cats` map). */
+    private val categoriesCache = mutableMapOf<String, List<RecommendCategory>>()
     init {
         viewModelScope.launch {
             container.plugins.configChanges.collect { change ->
+                change?.let { categoriesCache.remove(it.pluginId) }
                 val id = onlinePluginId.value
                 if (change != null && id == change.pluginId) {
                     try {
                         val cats = container.plugins.categories(id)
+                        categoriesCache[id] = cats
                         if (onlinePluginId.value == id) {
                             onlineCategories.value = cats
                             if (cats.none { it.contains(onlineCategory.value) }) onlineCategory.value = cats.firstOrNull()?.firstLeaf()?.id
-                            loadOnline(reset = true)
+                            // Config may change what the plugin returns: refetch instead of restoring the cache.
+                            loadOnline(reset = true, force = true)
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { message.value = container.plugins.safeMessage(id, e.localizedMessage ?: "刷新配置失败") }
@@ -146,58 +154,96 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
     }
     fun selectOnlinePlugin(id: String?, initialQuery: String = "") {
         onlineJob?.cancel(); onlineGeneration++
+        onlineEntry?.let { if (it.status == OnlineStatus.LOADING) it.status = OnlineStatus.IDLE }
+        onlineEntry = null
         onlineSongs.value = emptyList(); onlineAlbums.value = emptyList()
-        onlineHasMore.value = false
+        onlineHasMore.value = false; onlineLoading.value = false
         onlineSearchType.value = container.plugins.plugins.value.find { it.metadata.id == id }?.metadata?.searchTypes?.firstOrNull() ?: "song"
-        onlineLoading.value = true
         onlinePluginId.value = id
         onlineQuery.value = initialQuery
         onlineSection.value = if (initialQuery.isBlank()) "recommend" else "search"
         onlineCategories.value = emptyList(); onlineCategory.value = null
+        if (id == null) return
+        onlineLoading.value = true
         action {
-            if (id != null) {
-                val categories = try { container.plugins.categories(id) }
+            val categories = categoriesCache[id]
+                ?: try { container.plugins.categories(id).also { categoriesCache[id] = it } }
                 catch (e: Exception) { if (onlinePluginId.value == id) onlineLoading.value = false; throw e }
-                if (onlinePluginId.value != id) return@action
-                onlineCategories.value = categories; onlineCategory.value = categories.firstOrNull()?.firstLeaf()?.id
-            }
+            if (onlinePluginId.value != id) return@action
+            onlineCategories.value = categories; onlineCategory.value = categories.firstOrNull()?.firstLeaf()?.id
             loadOnline(reset = true)
         }
     }
-    fun loadOnline(reset: Boolean = false) {
+    /**
+     * Loads the next page of the current online query into the entry cache. [reset] re-keys
+     * (restoring that key's cached state instead of clearing the lists); [force] additionally
+     * wipes the entry first (refresh button, config change). In-flight responses of a previous
+     * key are dropped by the generation check, like the desktop `sync()`.
+     */
+    fun loadOnline(reset: Boolean = false, force: Boolean = false) {
         if (!reset && (onlineLoading.value || !onlineHasMore.value)) return
-        if (reset) {
-            onlineJob?.cancel(); onlineGeneration++; page = 0
-            onlineSongs.value = emptyList(); onlineHasMore.value = false
-            onlineAlbums.value = emptyList()
-        }
-        val generation = onlineGeneration
         val id = onlinePluginId.value ?: run { onlineLoading.value = false; return }
         val query = onlineQuery.value.trim()
         val section = onlineSection.value
         val searchType = onlineSearchType.value
         val category = onlineCategory.value
-        if (section == "link" || (section == "search" && query.isBlank())) { onlineLoading.value = false; return }
+        val key = when {
+            section == "link" || (section == "search" && query.isBlank()) -> null
+            section == "search" -> OnlineEntry.searchKey(id, searchType, query)
+            else -> OnlineEntry.categoryKey(id, category.orEmpty())
+        } ?: run { onlineLoading.value = false; return }
+        val entry = onlineCache.entry(key) { OnlineEntry(key, id, searchType) }
+        if (reset) {
+            onlineJob?.cancel(); onlineGeneration++
+            onlineEntry?.let { if (it.status == OnlineStatus.LOADING) it.status = OnlineStatus.IDLE }
+            if (force) entry.reset()
+            onlineEntry = entry
+            // Restore this key's cached state instead of clearing the lists.
+            onlineSongs.value = entry.tracks
+            onlineAlbums.value = entry.albums
+            onlineHasMore.value = entry.hasMore
+            onlineLoading.value = entry.status == OnlineStatus.LOADING
+        }
+        if (entry.status == OnlineStatus.LOADING) return
+        // Cache hit with a loaded entry: show it without re-requesting (desktop sync()).
+        if (reset && entry.loaded) { onlineLoading.value = false; return }
+        val generation = onlineGeneration
         onlineLoading.value = true
         onlineJob = viewModelScope.launch {
+            entry.status = OnlineStatus.LOADING
+            entry.pending = coroutineContext[Job]
             try {
-                val next = page + 1
+                val next = entry.page + 1
+                val songsOut: List<Song>
+                val albumsOut: List<Album>
+                val hasMore: Boolean
                 if (section == "search" && searchType != "song") {
                     val result = container.plugins.searchAlbums(id, query, next, searchType)
-                    if (generation != onlineGeneration) return@launch
-                    onlineAlbums.value = (onlineAlbums.value + result.items).distinctBy { it.id }
-                    onlineHasMore.value = result.hasMore
+                    songsOut = emptyList(); albumsOut = result.items; hasMore = result.hasMore
                 } else {
                     val result = if (section == "recommend") container.plugins.recommend(id, next, category) else container.plugins.search(id, query, next)
-                    if (generation != onlineGeneration) return@launch
-                    onlineSongs.value = (onlineSongs.value + result.items).distinctBy { it.id }
-                    onlineAlbums.value = (onlineAlbums.value + result.albums).distinctBy { it.id }
-                    onlineHasMore.value = result.hasMore
+                    songsOut = result.items; albumsOut = result.albums; hasMore = result.hasMore
                 }
-                page = next
+                if (generation != onlineGeneration) return@launch
+                entry.merge(songsOut, albumsOut, hasMore)
+                onlineSongs.value = entry.tracks
+                onlineAlbums.value = entry.albums
+                onlineHasMore.value = entry.hasMore
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { if (generation == onlineGeneration) message.value = e.localizedMessage ?: "在线加载失败" }
-            finally { if (generation == onlineGeneration) onlineLoading.value = false }
+            catch (e: Exception) {
+                if (generation == onlineGeneration) {
+                    entry.status = OnlineStatus.ERROR
+                    entry.error = e.localizedMessage ?: "在线加载失败"
+                    message.value = entry.error
+                }
+            }
+            finally {
+                if (generation == onlineGeneration) {
+                    if (entry.status == OnlineStatus.LOADING) entry.status = OnlineStatus.IDLE
+                    entry.pending = null
+                    onlineLoading.value = false
+                }
+            }
         }
     }
     fun downloadSong(song: Song) = downloadAll(listOf(song))

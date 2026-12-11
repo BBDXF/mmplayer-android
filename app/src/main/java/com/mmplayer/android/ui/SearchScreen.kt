@@ -184,7 +184,7 @@ private fun OnlineResults(vm: AppViewModel) {
             item { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (hasMore) FilledTonalButton(onClick = { vm.loadOnline() }, enabled = !loading) { Text("加载更多") }
                 else if (songs.isNotEmpty() || albums.isNotEmpty()) Text("已显示全部结果", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!hasMore && !searching && canRecommend) TextButton(onClick = { vm.loadOnline(reset = true) }, enabled = !loading) { Text("刷新") }
+                if (!hasMore && !searching && canRecommend) TextButton(onClick = { vm.loadOnline(reset = true, force = true) }, enabled = !loading) { Text("刷新") }
             } }
         }
     }
