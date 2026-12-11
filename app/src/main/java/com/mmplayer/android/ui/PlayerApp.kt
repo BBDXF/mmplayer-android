@@ -486,21 +486,21 @@ fun TextInputDialog(title: String, label: String, initial: String, dismiss: () -
         confirmButton = { TextButton(onClick = { confirm(value) }, enabled = value.isNotBlank()) { Text("确定") } }, dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }
 
-/** Plugin install from a URL; stays open with a progress indicator while the install runs. */
+/** Plugin install from a pasted URL (or several, one per line); stays open with a progress indicator while the install runs. */
 @Composable
 private fun InstallPluginDialog(vm: AppViewModel, dismiss: () -> Unit) {
-    var url by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf(false) }
     val installing by vm.installingPlugin.collectAsStateWithLifecycle()
     LaunchedEffect(installing) { if (submitted && !installing) dismiss() }
     AlertDialog(onDismissRequest = { if (!installing) dismiss() }, title = { Text("安装插件") }, text = {
         Column {
-            OutlinedTextField(url, { url = it }, label = { Text("插件 URL") }, singleLine = true, enabled = !installing, modifier = Modifier.tvTextField())
-            Text("粘贴插件 JS 地址，GitHub blob/raw 均可；插件参考 mmplayer dev-plugin 分支。仅安装可信插件。",
+            OutlinedTextField(text, { text = it }, label = { Text("插件 URL") }, minLines = 3, maxLines = 6, enabled = !installing, modifier = Modifier.tvTextField())
+            Text("每行一个地址，可批量安装；GitHub blob/raw 均可；插件参考 mmplayer dev-plugin 分支。仅安装可信插件。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
             if (installing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
         }
-    }, confirmButton = { TextButton(onClick = { submitted = true; vm.installPlugin(url) }, enabled = url.isNotBlank() && !installing) { Text(if (installing) "安装中…" else "安装") } },
+    }, confirmButton = { TextButton(onClick = { submitted = true; vm.installPlugin(text) }, enabled = text.isNotBlank() && !installing) { Text(if (installing) "安装中…" else "安装") } },
         dismissButton = { TextButton(onClick = dismiss, enabled = !installing) { Text("取消") } })
 }
 
