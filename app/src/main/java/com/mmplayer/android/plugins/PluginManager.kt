@@ -124,6 +124,32 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         install(script)
     }
 
+    /** Install a plugin from a raw script URL; GitHub blob page URLs are rewritten to their raw file URL. */
+    suspend fun installFromUrl(url: String) = withContext(Dispatchers.IO) {
+        val target = url.trim()
+        val scheme = runCatching { java.net.URI(target).scheme?.lowercase() }.getOrNull()
+        require(scheme == "http" || scheme == "https") { "插件地址必须是 HTTP/HTTPS" }
+        val rawUrl = Regex("^https://github\\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$").find(target)?.let { match ->
+            "https://raw.githubusercontent.com/${match.groupValues[1]}/${match.groupValues[2]}/${match.groupValues[3]}/${match.groupValues[4]}"
+        } ?: target
+        val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
+        try {
+            httpClient.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+                .newCall(Request.Builder().url(rawUrl).build()).execute().use { response ->
+                    require(response.isSuccessful) { "插件 URL 无法读取（HTTP ${response.code}）" }
+                    val input = response.body?.byteStream() ?: error("无法读取插件")
+                    while (out.size() <= 1024 * 1024) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                    }
+                }
+        } catch (e: IllegalArgumentException) { throw e }
+        catch (e: Exception) { throw IllegalArgumentException("插件 URL 无法读取：${e.localizedMessage}", e) }
+        require(out.size() <= 1024 * 1024) { "插件文件超过 1 MB" }
+        install(out.toString("UTF-8").removePrefix("\uFEFF"))
+    }
+
     suspend fun installSamples() = withContext(Dispatchers.IO) {
         listOf("example_music.js", "example_lyrics.js").forEach { asset ->
             install(context.assets.open("plugins/$asset").bufferedReader().use { it.readText() })
@@ -140,14 +166,14 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 } catch (e: Exception) { log(id, "错误", "内置插件初始化失败：${e.localizedMessage}"); _message.value = "插件 $id 初始化失败" }
             }
             // Upgrade metadata of already imported plugins without executing disabled scripts.
-            val refreshAll = registry.getInt("metadata_schema", 0) < 4
+            val refreshAll = registry.getInt("metadata_schema", 0) < 5
             for (plugin in _plugins.value.filter { it.enabled && (it.metadata.capabilities.isEmpty() || refreshAll) }) {
                 val id = plugin.metadata.id
                 val runtime = synchronized(runtimes) { runtimes.getOrPut(id) { Runtime(id, File(directory, "$id.js").readText()) } }
                 val metadata = PluginJson.metadata(runtime.call(METADATA_SCRIPT))
                 mutex.withLock { persist(_plugins.value.map { if (it.metadata.id == id) it.copy(metadata = metadata) else it }) }
             }
-            registry.edit().putInt("metadata_schema", 4).commit()
+            registry.edit().putInt("metadata_schema", 5).commit()
         } catch (e: Exception) { log("builtin.bilibili", "错误", "初始化失败：${e.localizedMessage}"); _message.value = "插件初始化失败：${e.localizedMessage}" }
         finally { ready.complete(Unit) }
     }
@@ -337,7 +363,26 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 val result = when (value.get("method").asString) {
                     "base64Encode" -> HostUtilities.base64Encode(text)
                     "base64Decode" -> HostUtilities.base64Decode(text)
+                    "hexEncode" -> HostUtilities.hexEncode(text)
+                    "hexDecode" -> HostUtilities.hexDecode(text)
                     else -> error("未知 util API")
+                }
+                PluginJson.gson.toJson(result)
+            })
+            global.setProperty("__crypto", JSCallFunction { args ->
+                val value = JsonParser.parseString(args[0].toString()).asJsonObject
+                fun text(key: String) = value.get(key)?.takeUnless { it.isJsonNull }?.asString
+                val result = when (value.get("method").asString) {
+                    "sha1" -> HostCrypto.sha1(value.get("text").asString, text("enc"))
+                    "sha256" -> HostCrypto.sha256(value.get("text").asString, text("enc"))
+                    "sha512" -> HostCrypto.sha512(value.get("text").asString, text("enc"))
+                    "hmacSha1" -> HostCrypto.hmacSha1(value.get("key").asString, value.get("message").asString, text("enc"))
+                    "hmacSha256" -> HostCrypto.hmacSha256(value.get("key").asString, value.get("message").asString, text("enc"))
+                    "aesEncrypt" -> HostCrypto.aesEncrypt(value.get("data").asString, text("key"), value.get("opts")?.takeIf { it.isJsonObject }?.asJsonObject)
+                    "aesDecrypt" -> HostCrypto.aesDecrypt(value.get("data").asString, text("key"), value.get("opts")?.takeIf { it.isJsonObject }?.asJsonObject)
+                    "rsaNoPadEncrypt" -> HostCrypto.rsaNoPadEncrypt(value.get("data").asString, value.get("modulus").asString, value.get("exponent").asString)
+                    "randomHex" -> HostCrypto.randomHex(value.get("nBytes").asInt)
+                    else -> error("未知 crypto API")
                 }
                 PluginJson.gson.toJson(result)
             })
@@ -354,6 +399,10 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 val key = args[0].toString(); val value = args[1].toString()
                 require(key.length <= 200 && value.length <= 1024 * 1024) { "storage key/value 过长（key 200 字符，value 1 MB）" }
                 check(storage.edit().putString(key, value).commit()) { "保存插件数据失败" }; "null"
+            })
+            global.setProperty("__remove", JSCallFunction { args ->
+                val key = args[0].toString(); require(key.length <= 200) { "storage key 超过 200 字符" }
+                check(storage.edit().remove(key).commit()) { "删除插件数据失败" }; "null"
             })
             js.evaluate(HOST_SCRIPT)
             js.evaluate(commonScript, "lyrics_common.js")
@@ -405,19 +454,32 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
             }
         }
         private val CAPABILITIES_SCRIPT = """['recommend','search','getRecommendCategories','getAlbumInfo','resolveUrl','getQualities','getMediaSource','getLyric','searchLyrics','getLyricById','getUserInfo','onConfigChanged'].filter(function(k){return typeof plugin[k]==='function';})"""
-        private val METADATA_SCRIPT = """JSON.stringify({id:plugin.id,name:plugin.name,version:plugin.version,author:plugin.author,type:plugin.type,searchTypes:plugin.searchTypes,userVariables:plugin.userVariables,login:plugin.login,recommend:typeof plugin.recommend==='function',search:typeof plugin.search==='function',getMediaSource:typeof plugin.getMediaSource==='function',getLyric:typeof plugin.getLyric==='function',searchLyrics:typeof plugin.searchLyrics==='function',getLyricById:typeof plugin.getLyricById==='function',getRecommendCategories:typeof plugin.getRecommendCategories==='function',getAlbumInfo:typeof plugin.getAlbumInfo==='function',resolveUrl:typeof plugin.resolveUrl==='function',getQualities:typeof plugin.getQualities==='function',getUserInfo:typeof plugin.getUserInfo==='function',onConfigChanged:typeof plugin.onConfigChanged==='function'})"""
+        private val METADATA_SCRIPT = """JSON.stringify({id:plugin.id,name:plugin.name,version:plugin.version,author:plugin.author,description:typeof plugin.description==='string'?plugin.description:'',type:plugin.type,searchTypes:plugin.searchTypes,userVariables:plugin.userVariables,login:plugin.login,recommend:typeof plugin.recommend==='function',search:typeof plugin.search==='function',getMediaSource:typeof plugin.getMediaSource==='function',getLyric:typeof plugin.getLyric==='function',searchLyrics:typeof plugin.searchLyrics==='function',getLyricById:typeof plugin.getLyricById==='function',getRecommendCategories:typeof plugin.getRecommendCategories==='function',getAlbumInfo:typeof plugin.getAlbumInfo==='function',resolveUrl:typeof plugin.resolveUrl==='function',getQualities:typeof plugin.getQualities==='function',getUserInfo:typeof plugin.getUserInfo==='function',onConfigChanged:typeof plugin.onConfigChanged==='function'})"""
         private val HOST_SCRIPT = """
-            globalThis.crypto = {md5:function(str){return __md5(String(str));},hmacMd5:function(key,message){return JSON.parse(__hmacMd5(JSON.stringify({key:String(key),message:String(message)})));}};
+            globalThis.crypto = {
+              md5:function(str){return __md5(String(str));},
+              hmacMd5:function(key,message){return JSON.parse(__hmacMd5(JSON.stringify({key:String(key),message:String(message)})));},
+              sha1:function(text,enc){return JSON.parse(__crypto(JSON.stringify({method:'sha1',text:String(text),enc:enc===undefined?null:String(enc)})));},
+              sha256:function(text,enc){return JSON.parse(__crypto(JSON.stringify({method:'sha256',text:String(text),enc:enc===undefined?null:String(enc)})));},
+              sha512:function(text,enc){return JSON.parse(__crypto(JSON.stringify({method:'sha512',text:String(text),enc:enc===undefined?null:String(enc)})));},
+              hmacSha1:function(key,message,enc){return JSON.parse(__crypto(JSON.stringify({method:'hmacSha1',key:String(key),message:String(message),enc:enc===undefined?null:String(enc)})));},
+              hmacSha256:function(key,message,enc){return JSON.parse(__crypto(JSON.stringify({method:'hmacSha256',key:String(key),message:String(message),enc:enc===undefined?null:String(enc)})));},
+              aesEncrypt:function(data,key,opts){return JSON.parse(__crypto(JSON.stringify({method:'aesEncrypt',data:String(data),key:key===undefined?null:String(key),opts:opts||null})));},
+              aesDecrypt:function(data,key,opts){return JSON.parse(__crypto(JSON.stringify({method:'aesDecrypt',data:String(data),key:key===undefined?null:String(key),opts:opts||null})));},
+              rsaNoPadEncrypt:function(data,modulus,exponent){return JSON.parse(__crypto(JSON.stringify({method:'rsaNoPadEncrypt',data:String(data),modulus:String(modulus),exponent:String(exponent)})));},
+              randomHex:function(nBytes){return JSON.parse(__crypto(JSON.stringify({method:'randomHex',nBytes:Number(nBytes)})));}
+            };
             globalThis.env = {get:function(key){return JSON.parse(__env(JSON.stringify({method:'get',key:String(key)})));},getAll:function(){return JSON.parse(__env(JSON.stringify({method:'all'})));}};
             globalThis.util = {};
-            ['base64Encode','base64Decode'].forEach(function(method){util[method]=function(text){return JSON.parse(__util(JSON.stringify({method:method,text:String(text)})));};});
+            ['base64Encode','base64Decode','hexEncode','hexDecode'].forEach(function(method){util[method]=function(text){return JSON.parse(__util(JSON.stringify({method:method,text:String(text)})));};});
             globalThis.http = {
               get: function(url,headers,options) { return JSON.parse(__http(JSON.stringify({method:'GET',url:url,headers:headers||{},options:options||{}}))); },
               post: function(url,body,headers) { return JSON.parse(__http(JSON.stringify({method:'POST',url:url,body:typeof body==='string'?body:JSON.stringify(body),headers:headers||{}}))); }
             };
             globalThis.storage = {
               get: function(key) { return JSON.parse(__get(String(key))); },
-              set: function(key,value) { __set(String(key),JSON.stringify(value===undefined?null:value)); }
+              set: function(key,value) { __set(String(key),JSON.stringify(value===undefined?null:value)); },
+              remove: function(key) { __remove(String(key)); }
             };
             globalThis.console = {};
             [['log','信息'],['warn','警告'],['error','错误']].forEach(function(pair) {

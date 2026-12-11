@@ -57,6 +57,18 @@ class PluginJsonTest {
         assertTrue(runCatching { PluginJson.source("""{"url":"https://good.example/a","backupUrls":["file:///private"]}""") }.isFailure)
     }
     private val music = """{"id":"demo.music","name":"音乐示例","version":"1.0","type":"music","recommend":true,"search":true,"getMediaSource":true}"""
+    @Test fun musicNeedsOnlySearchAndGetMediaSourceAndDescriptionIsOptional() {
+        // dev-plugin music plugins without recommend (audius/kuwo/...) must validate; getMediaSource is still required.
+        val noRecommend = PluginJson.metadata("""{"id":"m2","name":"无推荐","version":"1","type":"music","search":true,"getMediaSource":true}""")
+        assertEquals("m2", noRecommend.id)
+        assertTrue(runCatching { PluginJson.metadata("""{"id":"m3","name":"缺链","version":"1","type":"music","search":true}""") }.isFailure)
+        assertNull(noRecommend.description)
+        assertEquals("描述文本", PluginJson.metadata(music.replace("\"recommend\":true", "\"recommend\":true,\"description\":\"描述文本\"")).description)
+        assertEquals("trimmed", PluginJson.metadata(music.replace("\"recommend\":true", "\"recommend\":true,\"description\":\"  trimmed  \"")).description)
+        assertNull(PluginJson.metadata(music.replace("\"recommend\":true", "\"recommend\":true,\"description\":\"   \"")).description)
+        assertNull(PluginJson.metadata(music.replace("\"recommend\":true", "\"recommend\":true,\"description\":123")).description)
+        assertNull(PluginJson.metadata(music.replace("\"recommend\":true", "\"recommend\":true,\"description\":null")).description)
+    }
     @Test fun validatesMetadataAndLyrics() {
         assertEquals("demo.music", PluginJson.metadata(music).id)
         // Lyrics plugins must provide exactly searchLyrics + getLyricById; getLyric alone is rejected.
