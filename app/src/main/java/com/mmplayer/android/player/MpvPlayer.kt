@@ -219,8 +219,11 @@ class MpvPlayer(
         return true
     }
 
-    fun play(): Boolean = setProperty("pause", "false")
-    fun pause(): Boolean = setProperty("pause", "true")
+    // Flag properties parse their string via m_option's bool parser, which only accepts
+    // yes/no (empty = yes) — "false"/"true" are rejected with "Invalid parameter for pause
+    // flag" and the set silently fails.
+    fun play(): Boolean = setProperty("pause", "no")
+    fun pause(): Boolean = setProperty("pause", "yes")
     fun togglePlay(): Boolean = if (_state.value.isPlaying) pause() else play()
 
     /** Live streams have no timeline; callers skip seek for them. */
