@@ -3,9 +3,6 @@
 package com.mmplayer.android.ui
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -46,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,40 +52,9 @@ import com.mmplayer.android.player.RepeatMode
 import com.mmplayer.android.data.Song
 import com.mmplayer.android.lyrics.LrcLine
 import com.mmplayer.android.lyrics.LrcParser
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.mmplayer.android.plugins.PluginJson
-
-/** Embedded cover for local files; online songs use their artwork URL. */
-@Composable
-private fun rememberLocalCover(song: Song?, maxSide: Int): Bitmap? {
-    val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, song?.uri) {
-        value = null
-        if (song != null && !song.isOnline) value = withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(song.uri))
-                retriever.embeddedPicture?.let { bytes ->
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    val options = BitmapFactory.Options().apply {
-                        inSampleSize = 1
-                        while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > maxSide) inSampleSize *= 2
-                    }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-                }
-            } catch (_: Exception) { null } finally { retriever.release() }
-        }
-    }
-    return bitmap
-}
-
-@Composable
-private fun SongArt(song: Song, bitmap: Bitmap?, modifier: Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp)) {
-    if (!song.isOnline && bitmap != null) Image(bitmap.asImageBitmap(), "专辑封面", contentScale = ContentScale.Crop, modifier = modifier.clip(shape))
-    else Artwork(if (song.isOnline) PluginJson.artwork(song) else null, "专辑封面", modifier, seed = song.album.ifBlank { song.title }, shape = shape)
-}
+import com.mmplayer.android.player.SongArt
+import com.mmplayer.android.player.rememberSongCover
 
 @Composable
 fun MiniPlayer(vm: AppViewModel, open: () -> Unit, modifier: Modifier = Modifier) {
@@ -103,7 +68,7 @@ fun MiniPlayer(vm: AppViewModel, open: () -> Unit, modifier: Modifier = Modifier
     menuSong?.let { SongActions(vm, it, null) { menuSong = null } }
     song?.let { current ->
         val live = PluginJson.isLive(current)
-        val cover = rememberLocalCover(current, 256)
+        val cover = rememberSongCover(current)
         val scheme = MaterialTheme.colorScheme
         Surface(shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHighest, shadowElevation = 10.dp,
             modifier = Modifier.tvFocus(RoundedCornerShape(20.dp), 1.02f).then(modifier).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clip(RoundedCornerShape(20.dp)).clickable(onClick = open)) {
@@ -187,7 +152,7 @@ private fun FullPlayerContent(vm: AppViewModel, back: () -> Unit) {
     val pages = if (live) listOf("封面", "队列") else listOf("封面", "歌词", "队列")
     val pager = rememberPagerState { pages.size }
     var widePane by rememberSaveable { mutableIntStateOf(0) }
-    val cover = rememberLocalCover(song, 1024)
+    val cover = rememberSongCover(song)
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(song != null) { if (song != null) runCatching { playFocus.requestFocus() } }
     val lyrics by produceState<List<LrcLine>>(emptyList(), song?.id, lyricsVersion) {
