@@ -56,7 +56,7 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
   插件**不随包**：源 = 桌面 dev-plugin 分支（`plugins/<name>.js`），随包保留 6 内置 + 2 示例
 - **Gate**：bilibili/netease/kugou 各播一首（headers/UA/备份/试听角标）、radio-cn 直播台、navidrome。
 
-### P2 功能补齐（Wave 1 ✓ / Wave 2 进行中）
+### P2 功能补齐（Wave 1 ✓ / Wave 2 ✓ / 诊断收尾进行中）
 - ✓ 直播恢复（1/2/4/8/16 s 退避、5 次上限、30 s 复位）、非直播原位重试一次、错误跳过 ≤3、
   备份 failover take(8) + srcState 镜像 —— Wave 1-A `ddee886`
 - ✓ 拼音搜索（pinyin-data 移植：0 前缀/1 子串/2 全拼/3 首字母/4 混合/5 模糊 Latin，
@@ -64,10 +64,12 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 - ✓ 在线页 entry 缓存（24 LRU + seen 去重 + generation）、音质菜单（requestedQuality
   显式>覆盖>偏好，首项清除偏好）、歌单 online 侧映射 —— Wave 1-C `bab2fec`
 - 代理：config 层已随 P1 ✓（OkHttp ProxySelector + mpv http-proxy）；Android 无 WinHTTP/PAC，系统层无剩余工作
-- 封面：内嵌优先（SongCoverCache ✓）+ 文件夹图回退（cover/folder/front/album × jpg/jpeg/png）+ 列表封面 —— Wave 2-D
-- 歌词：内嵌 USLT 层 + 优先级 手动 > .lrc > 内嵌 > 缓存 > 插件；评分/阈值/关键词对齐桌面
-  （0.6·编辑+0.3·歌手+0.1·时长、0.72、3 轮关键词）—— Wave 2-E
+- ✓ 封面：内嵌优先（SongCoverCache）+ 文件夹图回退（cover/folder/front/album × jpg/jpeg/png，
+  SAF 目录 + 负结果缓存）+ 列表/播放页共享 rememberSongCover/SongArt —— Wave 2-D `60e5c8f`
+- ✓ 歌词：内嵌 USLT/ULT + FLAC VORBIS_COMMENT 层，优先级 手动 > .lrc > 内嵌 > 缓存 > 插件；
+  artistSeparator 对齐桌面 —— Wave 2-E `2c2ce74`
 - 设置/关于/诊断（mpv-version、ffmpeg-version via command-property）—— Wave 2 尾
+- 测试精简：152 → 53（每功能 1–2 冒烟，29 类）—— `758aab1`
 - **Gate**：mmplayer 功能清单（桌面摸底报告 §5）逐项过。
 
 ### P3 打磨发版
