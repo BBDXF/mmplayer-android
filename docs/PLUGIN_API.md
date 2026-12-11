@@ -1,8 +1,12 @@
-# 安迪音乐插件 API（Phase 2）
+# mmplayer-android 插件 API
+
+插件契约继承 andyplayer 插件格式，宿主对齐桌面 mmplayer：音乐/歌词来源脚本在 QuickJS 沙箱里运行，主机负责验证、调用、评分与加密配置。
 
 ## 格式与安装
 
-插件是 UTF-8 编码的单个 `.js` 文件（最大 1 MB），定义全局 `plugin` 对象。设置 →「导入 .js 插件」会验证元数据及所需方法，再复制到应用私有 `filesDir/plugins/<id>.js`，默认启用。同 id 导入会替换旧版本；删除后歌单中的来源数据保留，重新安装相同 id 可继续解析。
+插件是 UTF-8 编码的单个 `.js` 文件（最大 1 MB），定义全局 `plugin` 对象。两条安装路径：设置 →「导入 .js 插件」（SAF 选择文件）与设置 → 网络 →「安装插件」（粘贴 URL）。导入前宿主在临时独立上下文执行一次脚本，验证元数据及所需方法——music 需 `search` + `getMediaSource`，lyrics 需 `searchLyrics` + `getLyricById`——再复制到应用私有 `filesDir/plugins/<id>.js`，默认启用。同 id 导入会替换旧版本；删除后歌单中的来源数据保留，重新安装相同 id 可继续解析。
+
+URL 安装（`installFromUrl`）只接受 HTTP/HTTPS：`github.com/<owner>/<repo>/blob/<ref>/<path>` 链接自动改写为 `raw.githubusercontent.com` 直链，raw/gist 链接原样通过；下载 30 秒超时、同样限 1 MB、去 BOM，之后走与 SAF 导入完全相同的验证与落盘。参考源是桌面 mmplayer 的 dev-plugin 分支（`plugins/<name>.js`），音乐源插件不随 APK 分发。
 
 ```js
 var plugin = {
@@ -10,10 +14,13 @@ var plugin = {
   name: '我的音乐',     // 必填：非空，最长 100
   version: '1.0.0',     // 必填：非空，最长 40，不强制 semver
   author: '作者',       // 可选
+  description: '一段说明', // 可选：来源是什么、怎么配置 Cookie 等；宿主 trim 后非空才保留，插件详情页展示
   type: 'music',        // 必填：music 或 lyrics
   // 对应类型的方法见下文
 };
 ```
+
+注册表另存 `metadata_schema` 版本号（当前 5）。启动时低于 5 的旧导入会对已启用插件重新执行元数据脚本，刷新 capabilities、searchTypes、userVariables、description 等（不执行已禁用插件的脚本），然后升到 5。
 
 运行引擎：`wang.harlon.quickjs:wrapper-android:3.2.3`。每个插件有独立 QuickJS 上下文与专属单线程执行器。所有 Java↔JS 主机调用只跨桥传 JSON 字符串；主机包装函数把字符串还原为普通 JS 对象。插件可保留上下文内状态，跨进程状态请用 `storage`。
 
@@ -90,8 +97,9 @@ var plugin = {
 
 ```js
 // 主机派生的只读约定值（插件不要修改）
-['recommend', 'search', 'getRecommendCategories', 'getAlbumInfo',
- 'resolveUrl', 'getQualities', 'getMediaSource']
+['recommend', 'search', 'getRecommendCategories', 'getAlbumInfo', 'resolveUrl',
+ 'getQualities', 'getMediaSource', 'getLyric', 'searchLyrics', 'getLyricById',
+ 'getUserInfo', 'onConfigChanged']
 ```
 
 在线页的推荐/搜索/打开链接按对应函数显示；搜索切换依据可选 searchTypes（song/album/playlist），未声明的旧插件在具有 getAlbumInfo 时默认为 song/album，否则为 song。函数如下：
@@ -133,7 +141,7 @@ getMediaSource(song, qualityId) // qualityId 缺省/null 表示最高可用
 
 音质 id 是字符串，label 是用户可读名称。`getQualities` 应返回当前账户/地区/歌曲真正可用的音质；不要把会员专属音质伪装成可用。请求音质不可用时由插件选择合适降级并在结果 quality 中返回实际音质。
 
-主机每个插件保存默认音质（初始「最高可用」）。设置页可从已查询列表选择或输入音质 id；在线歌曲/播放器的音质菜单可逐项选择，并可勾选「设为此插件默认音质」。当前歌曲切换时保留当前位置、播放/暂停状态、随机实际顺序和循环模式；非当前歌曲选择音质后播放。队列中的逐项选择记录在主机保留字段 `_mmQualityId`，随持久队列保存，传给插件前会移除该字段。不会在调用接口参数中篡改插件原有 extra。
+主机每个插件保存默认音质（初始「最高可用」）。设置页可从已查询列表选择或输入音质 id；在线歌曲/播放器的音质菜单可逐项选择，并可勾选「设为此插件默认音质」。getMediaSource 的音质参数按 **显式选择 > 歌曲 `_mmQualityId` 覆盖 > 插件默认** 解析；`highest` 或空表示插件默认，此时不带第二参数，菜单首项即清除偏好。当前歌曲切换时保留当前位置、播放/暂停状态、随机实际顺序和循环模式；非当前歌曲选择音质后播放。队列中的逐项选择记录在主机保留字段 `_mmQualityId`，随持久队列保存，传给插件前会移除该字段。不会在调用接口参数中篡改插件原有 extra。
 
 播放器显示 getMediaSource 返回的实际 quality.label，而不是仅显示用户请求值。每次准备/重新开始播放都会获得新地址；从已缓冲的长暂停状态恢复也会重新解析。HTTP DataSource 在主媒体 URL 返回 403/404 时按序尝试最多 8 个 backupUrls，保留 Range/偏移和本歌曲的 headers；其他网络错误按 Media3 常规错误流程处理，不无限重试。此机制针对主音频 URL/HLS 主清单，不承诺重写任意 HLS 分段路径。
 
@@ -157,11 +165,22 @@ getMediaSource(song, qualityId) // qualityId 缺省/null 表示最高可用
 
 ## 主机加密工具
 
+`crypto` 全家 11 个函数，全部同步、UTF-8 输入，镜像桌面宿主（mod_plugin.cpp 的 js_md5 / js_sha / js_hmac_sha / js_aes / js_rsa / js_rand_hex）：
+
 ```js
-crypto.md5('abc') // UTF-8 输入，小写 32 位十六进制：900150983cd24fb0d6963f7d28e17f72
+crypto.md5('abc')        // 小写 32 位 hex：900150983cd24fb0d6963f7d28e17f72
+crypto.hmacMd5('Jefe', 'what do ya want for nothing?') // RFC2202 向量
+crypto.sha1(text, enc?)      crypto.sha256(text, enc?)      crypto.sha512(text, enc?)
+crypto.hmacSha1(key, message, enc?)   crypto.hmacSha256(key, message, enc?)
+// enc 只接受 'hex'（缺省）或 'base64'，其他值抛错；HMAC 空 key 按一个零字节处理
+crypto.aesEncrypt(data, key, opts?)   crypto.aesDecrypt(data, key, opts?)
+crypto.rsaNoPadEncrypt(dataHex, modulusHex, exponentHex)
+crypto.randomHex(nBytes)   // SecureRandom，1..1024 字节 → 小写 hex
 ```
 
-MD5 用于公开 API 签名兼容，不适用于安全密码存储。JVM 测试使用 Rhino 执行实际 bundled bilibili.js，验证 ES5 MD5、固定 WBI 向量、URL 解析、字段映射、音质降级和 mock 风控重试；所有测试均不访问网络，也不把 Rhino 打入 APK。
+- **AES**：key 字节数决定 128/192/256 位（必须 16/24/32）。`opts`：`mode` `'cbc'`（缺省，需 16 字节 `iv`）或 `'ecb'`；`padding` `'pkcs7'`（缺省）或 `'none'`（输入须为 16 的倍数）；`inEnc`/`keyEnc`/`ivEnc` `'utf8'`（缺省）/`'hex'`/`'base64'`；`outEnc` `'hex'`/`'base64'`（加密缺省 base64，解密缺省 utf8 字符串）。坏 key/iv/填充抛错，错误消息与桌面 C++ 一致。
+- **RSA**：教科书式 `data^e mod n`，无填充，输入全 hex（可带 `0x` 前缀）；modulus ≤ 4096 位且大于 data，输出左补零到 modulus 字节长度。
+- MD5 / HMAC-MD5 用于公开 API 签名兼容，不适用于安全密码存储。JVM 测试用 Rhino 执行实际 bundled 插件脚本验证这些实现（见「共享脚本与测试宿主」）。
 
 ## 歌词插件
 
@@ -176,7 +195,7 @@ getLyricById(id)                                   // -> 标准 LRC 字符串（
 - `id` 一律按字符串处理（数字会被转换）；每次最多取前 50 个候选，缺少 id 的条目被忽略。
 - 网络或接口错误请直接抛出：主机据此区分「出错」与「确实没有歌词」（后者才会记录未命中）。
 
-**查找顺序**：用户在播放页手动指定的歌词（或「不显示歌词」）→ 本地同名 `.lrc` → 在线来源音乐插件自己的 getLyric（按歌曲 id，如网易云）→ 通用缓存 → 歌词插件。对歌词插件：
+**查找顺序**：用户在播放页手动指定的歌词（或「不显示歌词」）→ 本地同名 `.lrc` → 内嵌 USLT/ULT 标签（含 FLAC VORBIS_COMMENT 层）→ 在线来源音乐插件自己的 getLyric（按歌曲 id，如网易云，独立缓存文件）→ 通用缓存 → 歌词插件。直播歌曲不查歌词。「重新自动匹配」绕过 .lrc、内嵌与缓存。对歌词插件：
 
 1. 按关键词顺序，**并行**调用所有启用歌词插件的 `searchLyrics`；
 2. 所有候选合并后由主机统一评分（见下文「匹配与翻译」），分数相差 0.02 以内按设置中的歌词优先级排序；
@@ -216,7 +235,9 @@ var posted = http.post('https://example.org/api', {query:'关键词'}, {'Content
 // {status: 200, headers: {'content-type':'application/json', ...}, body:'正文字符串'}
 ```
 
-`headers` 可省略。POST body 为字符串则原样发送，否则 JSON.stringify；默认 Content-Type 为 application/json; charset=utf-8。响应 headers 的多值以逗号连接，body 按响应 charset 解码（缺省 UTF-8）。HTTP 4xx/5xx 正常返回状态；网络/URL错误抛异常。HTTP 单请求最长 12 秒、响应最多 3 MB，仍受整个插件调用 15 秒限制。仅提供 HTTP/HTTPS，不暴露主机任意文件读写或 Java 类反射 API；请自行处理服务限流与分页。
+`headers` 可省略。POST body 为字符串则原样发送，否则 JSON.stringify；默认 Content-Type 为 application/json; charset=utf-8。响应 headers 的多值以逗号连接，body 按响应 charset 解码（缺省 UTF-8）。HTTP 4xx/5xx 正常返回状态；网络/URL错误抛异常。HTTP 单请求最长 12 秒、响应最多 3 MB，仍受整个插件调用 15 秒限制。仅提供 HTTP/HTTPS，不暴露主机任意文件读写或 Java 类反射 API；请自行处理服务限流与分页。`options`（timeoutMs/followRedirects）只有 `http.get` 接收；`http.post(url, body, headers)` 固定 12 秒、跟随重定向。
+
+**代理**：设置 → 网络 →「代理」是显式 config 层——空 = 跟随系统默认，`none` = 强制直连，其他为代理串（`http://host:port`、`host:port` 或 `socks5://…`）。宿主 OkHttp 的 ProxySelector 每次请求重读配置，插件 http、音频播放与下载共用；mpv 侧按 loadfile 传 `http-proxy`（无 scheme 时补 `http://`）。OkHttp 侧端口缺省 1080（curl 约定）。没有系统/PAC 探测层，改了立即生效、不重建客户端。
 
 ### 日志
 
@@ -234,9 +255,16 @@ console.error('解析失败');
 var saved = storage.get('settings');  // 不存在返回 null
 storage.set('settings', {line:'default', enabled:true});
 storage.set('counter', (storage.get('counter') || 0) + 1);
+storage.remove('counter');             // 删除单个键；再 get 返回 null
 ```
 
-值可以是任意可序列化 JSON，按插件 id 在私有 SharedPreferences 中同步持久化。禁用或升级不清空，删除插件会清空。键建议短且稳定（最多 200 字符），单个序列化值最多约 1 MB。不要在脚本顶层执行网络、写入持久配置等副作用：导入验证会在临时独立上下文执行脚本一次，正常调用再在正式上下文执行。
+值可以是任意可序列化 JSON，按插件 id 在私有 SharedPreferences 中同步持久化；`set` 收到 undefined 时存 null。禁用或升级不清空，删除插件会清空。键建议短且稳定（最多 200 字符），单个序列化值最多约 1 MB。不要在脚本顶层执行网络、写入持久配置等副作用：导入验证会在临时独立上下文执行脚本一次，正常调用再在正式上下文执行。
+
+### 共享脚本与测试宿主
+
+每个 QuickJS 上下文在插件脚本之前依次执行 `lyrics_common.js`（歌词/LRC 解析与译文合并工具）与 `config_common.js`（内部 Cookie 工具，仅内置插件使用，不是可导入插件）。`configTools.mergeCookies(base, user)` 按分号 cookie-pair 合并：容忍 `Cookie:` 前缀与换行，用户同名键覆盖基础键，键序保留首次出现顺序，键区分大小写、值中 `=` 保留。内置插件用它把用户粘贴的登录 Cookie 与自身基础 Cookie（buvid3/buvid4、os/appver/NMTID 等）合并后再发请求。
+
+JVM 测试用 Rhino 经 `PluginScriptHarness` 执行实际 bundled 脚本：安全 scope（无 Java 包、无网络），注入与宿主同实现的 `util`（4 个）与 `crypto`（11 个）、内存 `storage`、`envData`/`env`、收集到数组的 `console`、默认抛 `Unmocked HTTP` 的 `http.get/post`，以及 `form()`/`response()` 辅助；同样预载 lyrics_common.js 与 config_common.js。参数语义对齐桌面 C++：字符串参数一律 str() 化，可选参数仅 undefined 视为缺省（显式 null 变 `"null"`）。Rhino 不进 APK。
 
 ## 在线歌曲下载
 
@@ -270,7 +298,7 @@ search(keyword,page,'playlist'); // -> {items:[album],hasMore:false}
 
 音乐插件可提供 getLyric(song)，收到其原始歌曲 JSON（远端 id/extra，补充 durationMs）；独立 lyrics 插件只收到歌名/歌手/时长等公开信息（见「歌词插件」），不会获得其他插件的私有来源数据。
 
-### HTTP、Base64 与试听
+### HTTP、Base64/hex 与试听
 
 ```js
 http.get(url, headers, {followRedirects:false});
@@ -278,6 +306,8 @@ http.get(url, headers, {followRedirects:false});
 // response.headers 使用小写键，可读取 response.headers.location。
 util.base64Encode('音乐'); // UTF-8 -> 标准 Base64
 util.base64Decode('6Z+z5LmQ'); // Base64 -> UTF-8，接受空白换行，非法编码抛错
+util.hexEncode('音乐');   // UTF-8 -> 小写 hex
+util.hexDecode('e99f...'); // hex（大小写均可，偶数长度）-> UTF-8；奇数长度或非法字符抛错
 // getMediaSource 新增可选字段：
 {url:'https://...',mime:'audio/mpeg',quality:{id:'standard',label:'标准'},preview:true}
 ```
@@ -327,7 +357,7 @@ var cookie = env.get('cookie'); // 字符串或 null，只读，实时读取本�
 var all = env.getAll();         // 新 JSON 对象，只含本插件声明的变量，不含请求头规则
 ```
 
-userVariables 可省略；最多 30 项，key 必须 `[A-Za-z_][A-Za-z0-9_]{0,79}` 且唯一，name 非空/最长 100，hint 可选字符串，secret/multiline 必须是真正布尔值。导入、内置更新和启用时检查声明。空表单值视为未设置，env.get 返回 null，未知/未声明 key 也为 null。所有值均按字符串传递，最多 65536 字符/值。
+userVariables 可省略；最多 30 项，key 必须 `[A-Za-z_][A-Za-z0-9_]{0,79}` 且唯一，name 非空/最长 100，hint 可选字符串（主机截断到 1000 字符），secret/multiline 必须是真正布尔值。导入、内置更新和启用时检查声明。空表单值视为未设置，env.get 返回 null，未知/未声明 key 也为 null。所有值均按字符串传递，最多 65536 字符/值。
 
 设置 → 插件「配置 / 登录」打开独立详情页，按声明生成表单。secret 默认密码显示，可手动显示；multiline 允许粘贴多行。保存/清除立即更新 env 和网络规则，不需要重启；已启用插件的 onConfigChanged 在保存完成后于其专属线程调用，让插件清掉自己的缓存。钩子失败/超时不会回滚已加密保存的配置，界面会明确提示。禁用插件不执行钩子，重新启用的新上下文会读取当前值。
 
@@ -381,7 +411,7 @@ crypto.hmacMd5('Jefe','what do ya want for nothing?');
 // 750c783e6ab0b503eaa86e310a5db738（RFC2202）
 ```
 
-key/message 都使用 UTF-8 字节，返回小写 32 位十六进制。不是 MD5(message+key)，可用于蜻蜓公开流签名；HMAC-MD5 不作为新安全协议的推荐算法。
+key/message 都使用 UTF-8 字节，返回小写 32 位十六进制。不是 MD5(message+key)，可用于蜻蜓公开流签名；HMAC-MD5 不作为新安全协议的推荐算法。crypto 完整清单见「主机加密工具」。
 
 ### live 歌曲字段
 
