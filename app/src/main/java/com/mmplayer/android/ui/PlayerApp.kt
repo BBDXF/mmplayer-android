@@ -4,6 +4,7 @@ package com.mmplayer.android.ui
 
 import kotlinx.coroutines.flow.collectLatest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.*
@@ -364,6 +367,9 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
     var proxyDialog by remember { mutableStateOf(false) }
     var proxyValue by remember { mutableStateOf(vm.container.proxyConfig.raw()) }
     var removing by remember { mutableStateOf<com.mmplayer.android.data.MusicFolder?>(null) }
+    var fileAccess by remember { mutableStateOf(fileAccessGranted(context)) }
+    val filePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { fileAccess = fileAccessGranted(context) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { fileAccess = fileAccessGranted(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) result.data?.data?.let { uri ->
             vm.action {
@@ -381,6 +387,18 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
                 SettingsGroup("音乐库") {
                     SettingsRow("添加音乐文件夹", subtitle = "使用系统文件选择器，可添加多个文件夹", icon = AppIcons.CreateNewFolder, onClick = {
                         context.safeLaunch { picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)) }
+                    })
+                    SettingsDivider()
+                    SettingsRow("本地播放权限", subtitle = when {
+                        fileAccess -> "已授权 · 本地歌曲可直接播放"
+                        android.os.Build.VERSION.SDK_INT >= 30 -> "未授权 · 点按授予「所有文件访问」，本地歌曲才能播放"
+                        else -> "未授权 · 点按授予存储权限"
+                    }, icon = AppIcons.LibraryMusic, onClick = {
+                        if (android.os.Build.VERSION.SDK_INT >= 30) {
+                            context.safeLaunch { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+                        } else {
+                            filePermLauncher.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                        }
                     })
                     folders.forEach { folder -> key(folder.uri) {
                         SettingsDivider()
@@ -451,6 +469,14 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
                 removing = null
             }) { Text("移除") } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
     }
+}
+
+/** Local playback reads resolved paths directly (mpv has no content:// support), so it
+ *  needs all-files access on API 30+ and the legacy storage permission below that. */
+private fun fileAccessGranted(context: Context): Boolean = if (android.os.Build.VERSION.SDK_INT >= 30) {
+    android.os.Environment.isExternalStorageManager()
+} else {
+    androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
 }
 
 @Composable
