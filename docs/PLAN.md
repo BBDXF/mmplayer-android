@@ -56,15 +56,18 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
   插件**不随包**：源 = 桌面 dev-plugin 分支（`plugins/<name>.js`），随包保留 6 内置 + 2 示例
 - **Gate**：bilibili/netease/kugou 各播一首（headers/UA/备份/试听角标）、radio-cn 直播台、navidrome。
 
-### P2 功能补齐
-- 直播恢复（5 次指数退避、30 s 后计数复位）、非直播原位重试一次、错误跳过 ≤3、备份 failover
-- 歌词：评分 0.6·编辑+0.3·歌手+0.1·时长、阈值 0.72、关键词升级、音乐插件 getLyric 优先、
-  手动匹配面板对齐（优先级 手动 > .lrc > 内嵌 > 缓存 > 插件）
-- 拼音搜索（pinyin-data 移植：全拼/首字母/混合/模糊 Latin）
+### P2 功能补齐（Wave 1 ✓ / Wave 2 进行中）
+- ✓ 直播恢复（1/2/4/8/16 s 退避、5 次上限、30 s 复位）、非直播原位重试一次、错误跳过 ≤3、
+  备份 failover take(8) + srcState 镜像 —— Wave 1-A `ddee886`
+- ✓ 拼音搜索（pinyin-data 移植：0 前缀/1 子串/2 全拼/3 首字母/4 混合/5 模糊 Latin，
+  FIELD_PENALTY，FuzzyMatcher 降级为高亮定位）—— Wave 1-B `16ef0d4`
+- ✓ 在线页 entry 缓存（24 LRU + seen 去重 + generation）、音质菜单（requestedQuality
+  显式>覆盖>偏好，首项清除偏好）、歌单 online 侧映射 —— Wave 1-C `bab2fec`
 - 代理：config 层已随 P1 ✓（OkHttp ProxySelector + mpv http-proxy）；Android 无 WinHTTP/PAC，系统层无剩余工作
-- 在线页 entry 缓存 + generation 计数、onlineQuality 持久化、歌单 online 侧映射对齐
-- 封面：文件夹图回退（cover/folder/front/album × jpg/jpeg/png）
-- 设置/关于/诊断（mpv-version、ffmpeg-version、libmpv 信息）
+- 封面：内嵌优先（SongCoverCache ✓）+ 文件夹图回退（cover/folder/front/album × jpg/jpeg/png）+ 列表封面 —— Wave 2-D
+- 歌词：内嵌 USLT 层 + 优先级 手动 > .lrc > 内嵌 > 缓存 > 插件；评分/阈值/关键词对齐桌面
+  （0.6·编辑+0.3·歌手+0.1·时长、0.72、3 轮关键词）—— Wave 2-E
+- 设置/关于/诊断（mpv-version、ffmpeg-version via command-property）—— Wave 2 尾
 - **Gate**：mmplayer 功能清单（桌面摸底报告 §5）逐项过。
 
 ### P3 打磨发版
