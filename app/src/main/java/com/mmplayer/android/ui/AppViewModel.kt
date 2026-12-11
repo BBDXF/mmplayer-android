@@ -9,6 +9,7 @@ import com.mmplayer.android.data.Song
 import com.mmplayer.android.library.TagTools
 import com.mmplayer.android.search.FuzzyMatch
 import com.mmplayer.android.search.FuzzyMatcher
+import com.mmplayer.android.search.SearchRanker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
@@ -19,7 +20,7 @@ import androidx.work.WorkInfo
 import com.mmplayer.android.plugins.*
 
 data class SongGroup(val key: String, val name: String, val songs: List<Song>)
-data class SearchHit(val song: Song, val title: FuzzyMatch?, val artist: FuzzyMatch?, val album: FuzzyMatch?, val file: FuzzyMatch?, val score: Int)
+data class SearchHit(val song: Song, val title: FuzzyMatch?, val artist: FuzzyMatch?, val album: FuzzyMatch?, val file: FuzzyMatch?, val score: Double)
 
 @OptIn(FlowPreview::class)
 class AppViewModel(val container: AppContainer) : ViewModel() {
@@ -49,6 +50,8 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
     private var page = 0
     private var onlineGeneration = 0
     private var onlineJob: Job? = null
+    /** Tier-ranked local search (pinyin + initials + fuzzy), port of the desktop search.ts. Keys are cached across queries. */
+    private val searchRanker = SearchRanker()
     init {
         viewModelScope.launch {
             container.plugins.configChanges.collect { change ->
@@ -83,18 +86,19 @@ class AppViewModel(val container: AppContainer) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val searchResults = combine(query.debounce(180).distinctUntilChanged(), songs) { q, all ->
-        if (q.isBlank()) emptyList() else all.mapNotNull { song ->
+        if (q.isBlank()) emptyList() else searchRanker.rankScored(q, all) { song ->
+            listOf(song.title, song.artist, song.album, song.fileName)
+        }.map { scored ->
+            val song = scored.item
             val fields = listOf(song.title, song.artist, song.album, song.fileName)
-            val combined = FuzzyMatcher.match(q, fields.joinToString("\n")) ?: return@mapNotNull null
             // AND terms may match across different fields; highlights are local per term.
             fun highlights(text: String): FuzzyMatch? {
                 val matches = q.trim().split(Regex("\\s+")).mapNotNull { FuzzyMatcher.match(it, text) }
                 return if (matches.isEmpty()) null else FuzzyMatch(matches.sumOf { it.score }, matches.flatMap { it.positions }.distinct().sorted())
             }
             val matches = fields.map(::highlights)
-            val exactField = fields.mapNotNull { FuzzyMatcher.match(q, it)?.score }.maxOrNull()
-            SearchHit(song, matches[0], matches[1], matches[2], matches[3], exactField ?: combined.score)
-        }.sortedByDescending { it.score }
+            SearchHit(song, matches[0], matches[1], matches[2], matches[3], scored.score)
+        }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun action(block: suspend () -> Unit) { viewModelScope.launch { try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { message.value = e.localizedMessage ?: "操作失败" } } }
