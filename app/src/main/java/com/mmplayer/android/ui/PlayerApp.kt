@@ -95,7 +95,7 @@ fun PlayerApp(vm: AppViewModel) {
     @Composable
     fun Host(modifier: Modifier) {
         CompositionLocalProvider(
-            LocalAlbumOpener provides { id, album -> nav.navigate(Destination.Album.path(id, album)) },
+            LocalAlbumOpener provides { id, album, kind -> nav.navigate(Destination.Album.path(id, album, kind)) },
             LocalNowPlaying provides NowPlaying(current?.id, playingNow),
         ) {
     NavHost(nav, Destination.Library.route, modifier) {
@@ -127,7 +127,7 @@ fun PlayerApp(vm: AppViewModel) {
         composable(Destination.Album.route) { stack ->
             val plugin = stack.arguments?.getString("plugin").orEmpty()
             val album = remember(stack.arguments) { runCatching { PluginJson.album(JsonParser.parseString(stack.arguments?.getString("payload"))) }.getOrNull() }
-            if (album != null) AlbumDetailScreen(vm, plugin, album) { nav.popBackStack() }
+            if (album != null) AlbumDetailScreen(vm, plugin, album, stack.arguments?.getString("kind")) { nav.popBackStack() }
             else EmptyHint("专辑参数无效，请返回重新打开")
         }
     }
@@ -304,7 +304,7 @@ internal fun SongRow(song: Song, click: () -> Unit, longClick: () -> Unit, hit: 
             if (hit?.file != null) Text(highlight(song.fileName, hit.file), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             PluginJson.albumRef(song)?.let { album ->
                 val open = LocalAlbumOpener.current
-                Text("查看专辑 ›", style = MaterialTheme.typography.labelSmall, color = scheme.primary, modifier = Modifier.tvFocus(RoundedCornerShape(6.dp)).clip(RoundedCornerShape(4.dp)).clickable { song.pluginId?.let { open(it, album) } }.padding(vertical = 3.dp))
+                Text("查看专辑 ›", style = MaterialTheme.typography.labelSmall, color = scheme.primary, modifier = Modifier.tvFocus(RoundedCornerShape(6.dp)).clip(RoundedCornerShape(4.dp)).clickable { song.pluginId?.let { open(it, album, null) } }.padding(vertical = 3.dp))
             }
         }
         IconButton(onClick = longClick) { Icon(Icons.Default.MoreVert, "歌曲操作", tint = scheme.onSurfaceVariant) }
@@ -324,9 +324,12 @@ private fun highlight(text: String, match: FuzzyMatch?): AnnotatedString {
 internal fun SongActions(vm: AppViewModel, song: Song, playlistId: Long?, dismiss: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(false) }
+    var qualityMenu by remember { mutableStateOf(false) }
     val open = LocalAlbumOpener.current
+    val canQuality = song.pluginId != null && !PluginJson.isLive(song) && vm.container.plugins.supports(song.pluginId, "getQualities")
     if (adding) AddSongsToPlaylistDialog(vm, listOf(song), dismiss)
     else if (quality && song.pluginId != null) QualityDialog(vm, song, song.pluginId, dismiss = dismiss)
+    else if (qualityMenu && song.pluginId != null) QualityMenuDialog(vm, song, song.pluginId, dismiss)
     else AlertDialog(onDismissRequest = dismiss, title = { Text(song.title) }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             TextButton(onClick = { vm.container.player.play(listOf(song)); dismiss() }) { Text("播放") }
@@ -334,8 +337,10 @@ internal fun SongActions(vm: AppViewModel, song: Song, playlistId: Long?, dismis
             TextButton(onClick = { vm.container.player.enqueue(song); vm.message.value = "已加入队列"; dismiss() }) { Text("加入队列") }
             TextButton(onClick = { adding = true }) { Text("添加到歌单") }
             if (song.isOnline && !PluginJson.isLive(song)) TextButton(onClick = { vm.downloadSong(song); dismiss() }) { Text("下载") }
-            if (song.pluginId != null && !PluginJson.isLive(song) && vm.container.plugins.supports(song.pluginId, "getQualities")) TextButton(onClick = { quality = true }) { Text("选择音质") }
-            PluginJson.albumRef(song)?.let { album -> TextButton(onClick = { song.pluginId?.let { open(it, album) }; dismiss() }) { Text("打开专辑") } }
+            if (canQuality) TextButton(onClick = { quality = true }) { Text("选择音质") }
+            // Desktop onlinepage.tsx:288 — plugin-level quality preference, effective next playback.
+            if (canQuality) TextButton(onClick = { qualityMenu = true }) { Text("音质…") }
+            PluginJson.albumRef(song)?.let { album -> TextButton(onClick = { song.pluginId?.let { open(it, album, null) }; dismiss() }) { Text("打开专辑") } }
             if (playlistId != null) TextButton(onClick = { vm.removeFromPlaylist(playlistId, song); dismiss() }) { Text("从此歌单移除") }
         }
     }, confirmButton = { TextButton(onClick = dismiss) { Text("取消") } })

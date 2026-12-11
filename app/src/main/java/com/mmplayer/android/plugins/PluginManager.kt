@@ -281,7 +281,7 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
     }
     suspend fun resolve(song: Song, qualityId: String? = null): MediaSourceResult {
         val id = song.pluginId ?: return PluginJson.source(PluginJson.gson.toJson(mapOf("url" to song.uri)))
-        val requested = qualityId ?: PluginJson.qualityOverride(song) ?: preferredQuality(id)
+        val requested = PluginJson.requestedQuality(song, qualityId, preferredQuality(id))
         return PluginJson.source(invoke(id, "getMediaSource", listOf(PluginJson.pluginArgument(song), requested?.takeUnless { it == "highest" }))).also {
             if (it.preview) { log(id, "警告", "仅试听片段"); _message.value = "仅试听片段" }
         }

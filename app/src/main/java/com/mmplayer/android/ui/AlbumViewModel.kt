@@ -11,50 +11,69 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class AlbumViewModel(private val container: AppContainer, val pluginId: String, initial: Album) : ViewModel() {
-    val album = MutableStateFlow(initial)
+/**
+ * Album/playlist detail backed by the shared [OnlineEntryCache] — the Android trim of the
+ * desktop album stack (onlinepage.tsx:192-210): reopening the same album restores the cached
+ * pages instead of re-requesting, and paging keeps the entry's seen-dedup/cap semantics.
+ */
+class AlbumViewModel(private val container: AppContainer, cache: OnlineEntryCache, val pluginId: String, initial: Album) : ViewModel() {
+    private val entryKey = OnlineEntry.albumKey(pluginId, initial.id)
+    private val entry = cache.entry(entryKey) { OnlineEntry(entryKey, pluginId, songCap = OnlineEntry.CAP_ALBUM) }
+    val album = MutableStateFlow(entry.album ?: initial)
     val songs = MutableStateFlow<List<Song>>(emptyList())
     val albums = MutableStateFlow<List<Album>>(emptyList())
     val hasMore = MutableStateFlow(true)
     val loading = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
-    private var page = 0
     private val mutex = Mutex()
-    init { loadNext() }
+    init {
+        publish()
+        if (!entry.loaded && entry.status != OnlineStatus.LOADING) loadNext()
+    }
+    private fun publish() {
+        entry.album?.let { album.value = it }
+        songs.value = entry.tracks
+        albums.value = entry.albums
+        hasMore.value = entry.hasMore
+        loading.value = entry.status == OnlineStatus.LOADING
+    }
     private suspend fun nextPage() {
-        val result = container.plugins.albumInfo(pluginId, album.value, page + 1)
-        album.value = result.album
-        songs.value = (songs.value + result.items).distinctBy { it.id }
-        albums.value = (albums.value + result.albums).distinctBy { it.id }
-        hasMore.value = result.hasMore; page++
+        val result = container.plugins.albumInfo(pluginId, album.value, entry.page + 1)
+        entry.album = result.album
+        entry.merge(result.items, result.albums, result.hasMore)
+        publish()
     }
     fun loadNext() {
-        if (loading.value || !hasMore.value) return
+        if (entry.status == OnlineStatus.LOADING || !entry.hasMore) return
         viewModelScope.launch { mutex.withLock {
-            loading.value = true; error.value = null
+            entry.status = OnlineStatus.LOADING; entry.error = ""; error.value = null; publish()
             try { nextPage() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { error.value = e.localizedMessage ?: "专辑加载失败" }
-            finally { loading.value = false }
+            catch (e: Exception) {
+                entry.status = OnlineStatus.ERROR
+                entry.error = e.localizedMessage ?: "专辑加载失败"
+                error.value = entry.error
+            }
+            finally { if (entry.status == OnlineStatus.LOADING) entry.status = OnlineStatus.IDLE; publish() }
         } }
     }
     fun allSongs(action: (List<Song>) -> Unit) {
-        if (loading.value) return
+        if (entry.status == OnlineStatus.LOADING) return
         viewModelScope.launch { mutex.withLock {
-            loading.value = true; error.value = null
+            entry.status = OnlineStatus.LOADING; error.value = null; publish()
             try {
-                while (hasMore.value) {
-                    require(page < 1000 && songs.value.size < 20_000) { "专辑过大，请分批操作" }
+                while (entry.hasMore) {
+                    require(entry.page < 1000 && entry.tracks.size < 20_000) { "专辑过大，请分批操作" }
                     nextPage()
                 }
-                require(songs.value.isNotEmpty()) { "请先打开一个具体合集" }
-                action(songs.value)
+                require(entry.tracks.isNotEmpty()) { "请先打开一个具体合集" }
+                action(entry.tracks)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error.value = e.localizedMessage ?: "加载全部歌曲失败" }
-            finally { loading.value = false }
+            finally { if (entry.status == OnlineStatus.LOADING) entry.status = OnlineStatus.IDLE; publish() }
         } }
     }
-    class Factory(private val container: AppContainer, private val id: String, private val album: Album) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = AlbumViewModel(container, id, album) as T
+    class Factory(private val container: AppContainer, private val cache: OnlineEntryCache, private val id: String, private val album: Album) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST") override fun <T : ViewModel> create(modelClass: Class<T>): T = AlbumViewModel(container, cache, id, album) as T
     }
 }

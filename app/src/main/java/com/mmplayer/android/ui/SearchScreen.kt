@@ -174,7 +174,7 @@ private fun OnlineResults(vm: AppViewModel) {
                 if (!searching) item { SectionTitle("推荐歌单 / 专辑") }
                 items(albums.chunked(albumColumns), key = { row -> "albums:" + row.first().id }) { row ->
                     Row(Modifier.fillMaxWidth()) {
-                        row.forEach { album -> Box(Modifier.weight(1f)) { AlbumRow(album) { selectedId?.let { opener(it, album) } } } }
+                        row.forEach { album -> Box(Modifier.weight(1f)) { AlbumRow(album) { selectedId?.let { opener(it, album, if (searching && searchType == "playlist") "playlist" else null) } } } }
                         repeat(albumColumns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
@@ -184,7 +184,7 @@ private fun OnlineResults(vm: AppViewModel) {
             item { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (hasMore) FilledTonalButton(onClick = { vm.loadOnline() }, enabled = !loading) { Text("加载更多") }
                 else if (songs.isNotEmpty() || albums.isNotEmpty()) Text("已显示全部结果", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!hasMore && !searching && canRecommend) TextButton(onClick = { vm.loadOnline(reset = true) }, enabled = !loading) { Text("刷新") }
+                if (!hasMore && !searching && canRecommend) TextButton(onClick = { vm.loadOnline(reset = true, force = true) }, enabled = !loading) { Text("刷新") }
             } }
         }
     }
@@ -209,7 +209,7 @@ private fun LinkDialog(vm: AppViewModel, pluginId: String, dismiss: () -> Unit) 
             busy = true
             try {
                 val result = vm.container.plugins.resolveUrl(pluginId, text)
-                result.album?.let { opener(pluginId, it) }
+                result.album?.let { opener(pluginId, it, null) }
                 result.song?.let { vm.container.player.play(listOf(it)) }
                 dismiss()
             } finally { busy = false }
