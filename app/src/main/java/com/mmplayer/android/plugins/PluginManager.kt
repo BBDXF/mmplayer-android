@@ -90,7 +90,6 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
         JsonParser.parseString(orderPreferences.getString("order", "[]")).asJsonArray.map { it.asString }
     }.getOrDefault(emptyList()).let { saved -> (saved + DEFAULT_LYRICS_ORDER).distinct() })
     val lyricsOrder = _lyricsOrder.asStateFlow()
-    private val commonScript by lazy { context.assets.open("plugins/lyrics_common.js").bufferedReader().use { it.readText() } }
 
     private fun loadRegistry(): List<InstalledPlugin> = runCatching {
         val type = object : TypeToken<List<InstalledPlugin>>() {}.type
@@ -389,8 +388,6 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
                 check(storage.edit().remove(key).commit()) { "删除插件数据失败" }; "null"
             })
             js.evaluate(HOST_SCRIPT)
-            js.evaluate(commonScript, "lyrics_common.js")
-            js.evaluate(context.assets.open("plugins/config_common.js").bufferedReader().use { it.readText() }, "config_common.js")
             js.evaluate(script, "$id.js")
             js.evaluate("plugin.capabilities = " + CAPABILITIES_SCRIPT)
             return js
