@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import com.mmplayer.android.plugins.PluginManager
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 
 /** A user's explicit choice for one song: a specific lyric candidate, or [hidden] = never show lyrics. */
@@ -91,6 +92,9 @@ class LyricsRepository(private val context: Context, private val plugins: Plugin
         if (!force) {
             val local = loadLocal(song)
             if (local.isNotEmpty()) return@withContext local
+            // Embedded tags beat the plugin cache (desktop lyrics.ts find: manual > .lrc > embedded > cache).
+            val embedded = loadEmbedded(song)
+            if (embedded.isNotEmpty()) return@withContext embedded
         }
         // A forced online refresh that finds nothing must not hide an existing local .lrc.
         loadOnline(song, force).ifEmpty { if (force) loadLocal(song) else emptyList() }
@@ -161,6 +165,67 @@ class LyricsRepository(private val context: Context, private val plugins: Plugin
         catch (_: Exception) { emptyList() }
     }
 
+    /** Embedded lyric tags (ID3v2 USLT/ULT, FLAC VORBIS_COMMENT) read from the head of the audio file. */
+    private suspend fun loadEmbedded(song: Song): List<LrcLine> = withContext(Dispatchers.IO) {
+        if (song.isOnline || song.uri.isEmpty()) return@withContext emptyList()
+        val text = runCatching { context.contentResolver.openInputStream(Uri.parse(song.uri))?.use { readEmbedded(it) } }.getOrNull()
+        text?.let(LrcParser::parse).orEmpty()
+    }
+
+    /** Head-bytes reader: the ID3v2 tag sits at the file start, FLAC needs a metadata-block walk. Never reads the whole file. */
+    private fun readEmbedded(input: InputStream): String? {
+        val head = readN(input, 10)
+        if (head.size < 4) return null
+        if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
+            val tagSize = UsltParser.id3TagSize(head)
+            if (tagSize < 0) return null
+            return UsltParser.parseId3(head + readN(input, tagSize))
+        }
+        if (head[0] == 'f'.code.toByte() && head[1] == 'L'.code.toByte() && head[2] == 'a'.code.toByte() && head[3] == 'C'.code.toByte()) {
+            return readFlacComments(input)
+        }
+        return null
+    }
+
+    /** FLAC metadata blocks (desktop parse_flac parity): first VORBIS_COMMENT block carrying lyrics wins. */
+    private fun readFlacComments(input: InputStream): String? {
+        var guard = 0
+        while (guard++ < 64) {
+            val header = readN(input, 4)
+            if (header.size < 4) return null
+            val typeByte = header[0].toInt() and 0xFF
+            val last = typeByte and 0x80 != 0
+            val len = ((header[1].toInt() and 0xFF) shl 16) or ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF)
+            if (typeByte and 0x7F == 4 && len < MAX_VORBIS_BYTES) {
+                val text = UsltParser.parseVorbisComment(readN(input, len))
+                if (!text.isNullOrEmpty()) return text
+            } else skipN(input, len)
+            if (last) return null
+        }
+        return null
+    }
+
+    private fun readN(input: InputStream, n: Int): ByteArray {
+        val buf = ByteArray(n.coerceAtLeast(0))
+        var got = 0
+        while (got < buf.size) {
+            val r = input.read(buf, got, buf.size - got)
+            if (r < 0) break
+            got += r
+        }
+        return if (got == buf.size) buf else buf.copyOfRange(0, got)
+    }
+
+    private fun skipN(input: InputStream, n: Int) {
+        var left = n
+        val buf = ByteArray(minOf(n, 8192).coerceAtLeast(1))
+        while (left > 0) {
+            val r = input.read(buf, 0, minOf(left, buf.size))
+            if (r < 0) return
+            left -= r
+        }
+    }
+
     private fun children(tree: Uri, id: String): List<Pair<String, String>> {
         val result = mutableListOf<Pair<String, String>>()
         context.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), arrayOf(
@@ -172,6 +237,8 @@ class LyricsRepository(private val context: Context, private val plugins: Plugin
     companion object {
         /** How long a "no lyrics found" result suppresses re-searching (manual refresh always bypasses it). */
         private const val MISS_TTL_MS = 3L * 24 * 60 * 60 * 1000
+        /** Desktop parity: a FLAC VORBIS_COMMENT block bigger than this is skipped. */
+        private const val MAX_VORBIS_BYTES = 16 shl 20
         fun decode(bytes: ByteArray): String = try {
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
