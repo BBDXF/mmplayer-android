@@ -46,6 +46,7 @@ import com.mmplayer.android.data.Song
 import com.mmplayer.android.search.FuzzyMatch
 import kotlinx.coroutines.flow.flowOf
 import com.mmplayer.android.plugins.PluginJson
+import com.mmplayer.android.player.Diagnostics
 import com.mmplayer.android.player.SongArt
 import com.mmplayer.android.player.rememberSongCover
 import com.google.gson.JsonParser
@@ -413,8 +414,15 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
                     try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                     catch (_: android.content.ActivityNotFoundException) { vm.message.value = "未找到浏览器，请访问 $url" }
                 }
+                val (mpvVersion, ffmpegVersion) = remember {
+                    Diagnostics.versions(runCatching { vm.container.player.engine }.getOrNull())
+                }
                 SettingsGroup("关于", hint = "本地优先，无需账户。在线来源均由插件提供，使用第三方非官方接口，可能随时变动；仅安装可信插件。") {
                     SettingsRow("mmplayer", subtitle = "版本 ${info.versionName} (${code})" + if (debug) " · 调试版" else "", icon = Icons.Default.Info)
+                    SettingsDivider()
+                    SettingsRow("mpv 引擎", subtitle = mpvVersion ?: "—", icon = AppIcons.GraphicEq)
+                    SettingsDivider()
+                    SettingsRow("ffmpeg", subtitle = ffmpegVersion ?: "—", icon = AppIcons.MusicNote)
                     SettingsDivider()
                     SettingsRow("项目主页", subtitle = PROJECT_URL.removePrefix("https://"), icon = AppIcons.Link, onClick = { openUrl(PROJECT_URL) })
                     SettingsDivider()
