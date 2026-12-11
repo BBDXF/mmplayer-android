@@ -71,6 +71,8 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 - ✓ 设置/关于/诊断：mpv/ffmpeg 版本行（getProperty 读一次缓存、strip 前导 "mpv "、空→「—」）
   —— Wave 2 尾
 - 测试精简：152 → 53（每功能 1–2 冒烟，29 类）—— `758aab1`
+- ✓ APK 瘦身：release ABI splits ×4 + MpvNative JNI keep（onMpvWakeup 缺口）；
+  universal debug 38.4 MB → 单 ABI release 7.6–9.5 MB（libmpv 每 ABI 4.5–5.9 MB 是地板）
 - **Gate**：mmplayer 功能清单（桌面摸底报告 §5）逐项过。
 
 ### P3 打磨发版
