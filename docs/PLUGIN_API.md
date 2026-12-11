@@ -6,7 +6,9 @@
 
 插件是 UTF-8 编码的单个 `.js` 文件（最大 1 MB），定义全局 `plugin` 对象。两条安装路径：设置 →「导入 .js 插件」（SAF 选择文件）与设置 → 网络 →「安装插件」（粘贴 URL）。导入前宿主在临时独立上下文执行一次脚本，验证元数据及所需方法——music 需 `search` + `getMediaSource`，lyrics 需 `searchLyrics` + `getLyricById`——再复制到应用私有 `filesDir/plugins/<id>.js`，默认启用。同 id 导入会替换旧版本；删除后歌单中的来源数据保留，重新安装相同 id 可继续解析。
 
-URL 安装（`installFromUrl`）只接受 HTTP/HTTPS：`github.com/<owner>/<repo>/blob/<ref>/<path>` 链接自动改写为 `raw.githubusercontent.com` 直链，raw/gist 链接原样通过；下载 30 秒超时、同样限 1 MB、去 BOM，之后走与 SAF 导入完全相同的验证与落盘。参考源是桌面 mmplayer 的 dev-plugin 分支（`plugins/<name>.js`），音乐源插件不随 APK 分发。
+URL 安装（`installFromUrl`）只接受 HTTP/HTTPS：`github.com/<owner>/<repo>/blob/<ref>/<path>` 链接自动改写为 `raw.githubusercontent.com` 直链，raw/gist 链接原样通过；下载 30 秒超时、同样限 1 MB、去 BOM，之后走与 SAF 导入完全相同的验证与落盘。
+
+APK 不再捆绑任何插件脚本（桌面策略：发行版不带插件），参考源是 mmplayer 仓库的 `dev-plugin` 分支（`plugins/<name>.js`），由用户手动导入。导入路径两条：SAF 选择 `.js` 文件（如上），或「安装插件」对话框粘贴 URL——每行一个地址即可批量安装，逐个安装并汇总成功/失败。旧版本的内置 `builtin.*` 条目（哔哩哔哩、网易云、国内电台、三个歌词来源）仍留在私有插件目录与注册表中，继续工作、显示「内置」标记，并且和其他插件一样可删除；无迁移代码。仓库内 `src/test/resources/plugins/` 保留一套脚本（含 example_music.js / example_lyrics.js 示例），仅供 JVM Rhino 测试，不打包进 APK。
 
 ```js
 var plugin = {
@@ -89,7 +91,7 @@ var plugin = {
 };
 ```
 
-设置中的「安装示例插件」安装 `assets/plugins/example_music.js` 与 `example_lyrics.js`。公开测试地址由第三方维护，可随时失效；示例仅供验证，不是音乐版权授权服务。
+示例脚本 `example_music.js` 与 `example_lyrics.js` 在 `src/test/resources/plugins/`，仅供 JVM 测试（不随 APK 分发，需要时可手动导入）。公开测试地址由第三方维护，可随时失效；示例仅供验证，不是音乐版权授权服务。
 
 ## 可选扩展：分类、专辑与音质
 
@@ -149,7 +151,7 @@ getMediaSource(song, qualityId) // qualityId 缺省/null 表示最高可用
 
 ## 内置哔哩哔哩插件
 
-`assets/plugins/bilibili.js` 的 id 为 `builtin.bilibili`、名称「哔哩哔哩」。应用启动时自动复制/按资源内容更新到私有插件目录，保留用户的启停状态；内置标记会显示在设置，允许禁用，不允许删除或通过外部导入覆盖保留的 builtin.* id。接口实现参考 [AprDeci/bili-music](https://github.com/AprDeci/bili-music) 的公开接口流程，采用本项目独立 ES5 实现。
+哔哩哔哩不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/bilibili.js`，id `mm.bilibili`）分发，由用户按 URL（单个或批量，设置 → 插件）或 SAF 文件导入；仓库内 `src/test/resources/plugins/bilibili.js` 副本仅供 JVM Rhino 测试。旧安装保留的内置条目 id 为 `builtin.bilibili`，留在私有插件目录继续工作，显示「内置」标记，可禁用也可删除。接口实现参考 [AprDeci/bili-music](https://github.com/AprDeci/bili-music) 的公开接口流程，采用本项目独立 ES5 实现。
 
 - 推荐：「音乐排行」先请求 ranking/v2（rid=1003），失败降级旧 region（rid=3），再次失败降级热门；「热门」使用 popular，分页 20 项。
 - 单曲/视频专辑搜索：WBI search/type，order=totalrank；移除标题 HTML 高亮、补全协议相对封面、识别秒数/分秒时长。专辑搜索中输入 `mid:数字` 或 UP 主页 URL 可以列出 UP 合集。
@@ -180,7 +182,7 @@ crypto.randomHex(nBytes)   // SecureRandom，1..1024 字节 → 小写 hex
 
 - **AES**：key 字节数决定 128/192/256 位（必须 16/24/32）。`opts`：`mode` `'cbc'`（缺省，需 16 字节 `iv`）或 `'ecb'`；`padding` `'pkcs7'`（缺省）或 `'none'`（输入须为 16 的倍数）；`inEnc`/`keyEnc`/`ivEnc` `'utf8'`（缺省）/`'hex'`/`'base64'`；`outEnc` `'hex'`/`'base64'`（加密缺省 base64，解密缺省 utf8 字符串）。坏 key/iv/填充抛错，错误消息与桌面 C++ 一致。
 - **RSA**：教科书式 `data^e mod n`，无填充，输入全 hex（可带 `0x` 前缀）；modulus ≤ 4096 位且大于 data，输出左补零到 modulus 字节长度。
-- MD5 / HMAC-MD5 用于公开 API 签名兼容，不适用于安全密码存储。JVM 测试用 Rhino 执行实际 bundled 插件脚本验证这些实现（见「共享脚本与测试宿主」）。
+- MD5 / HMAC-MD5 用于公开 API 签名兼容，不适用于安全密码存储。JVM 测试用 Rhino 执行实际插件脚本（`src/test/resources/plugins/`）验证这些实现（见「共享脚本与测试宿主」）。
 
 ## 歌词插件
 
@@ -262,9 +264,9 @@ storage.remove('counter');             // 删除单个键；再 get 返回 null
 
 ### 共享脚本与测试宿主
 
-每个 QuickJS 上下文在插件脚本之前依次执行 `lyrics_common.js`（歌词/LRC 解析与译文合并工具）与 `config_common.js`（内部 Cookie 工具，仅内置插件使用，不是可导入插件）。`configTools.mergeCookies(base, user)` 按分号 cookie-pair 合并：容忍 `Cookie:` 前缀与换行，用户同名键覆盖基础键，键序保留首次出现顺序，键区分大小写、值中 `=` 保留。内置插件用它把用户粘贴的登录 Cookie 与自身基础 Cookie（buvid3/buvid4、os/appver/NMTID 等）合并后再发请求。
+每个 QuickJS 上下文在插件脚本之前依次执行 `lyrics_common.js`（歌词/LRC 解析与译文合并工具）与 `config_common.js`（内部 Cookie 工具，主机库，不是可导入插件）。`configTools.mergeCookies(base, user)` 按分号 cookie-pair 合并：容忍 `Cookie:` 前缀与换行，用户同名键覆盖基础键，键序保留首次出现顺序，键区分大小写、值中 `=` 保留。插件用它把用户粘贴的登录 Cookie 与自身基础 Cookie（buvid3/buvid4、os/appver/NMTID 等）合并后再发请求。
 
-JVM 测试用 Rhino 经 `PluginScriptHarness` 执行实际 bundled 脚本：安全 scope（无 Java 包、无网络），注入与宿主同实现的 `util`（4 个）与 `crypto`（11 个）、内存 `storage`、`envData`/`env`、收集到数组的 `console`、默认抛 `Unmocked HTTP` 的 `http.get/post`，以及 `form()`/`response()` 辅助；同样预载 lyrics_common.js 与 config_common.js。参数语义对齐桌面 C++：字符串参数一律 str() 化，可选参数仅 undefined 视为缺省（显式 null 变 `"null"`）。Rhino 不进 APK。
+JVM 测试用 Rhino 经 `PluginScriptHarness` 执行实际插件脚本（`src/test/resources/plugins/`）：安全 scope（无 Java 包、无网络），注入与宿主同实现的 `util`（4 个）与 `crypto`（11 个）、内存 `storage`、`envData`/`env`、收集到数组的 `console`、默认抛 `Unmocked HTTP` 的 `http.get/post`，以及 `form()`/`response()` 辅助；同样预载 lyrics_common.js 与 config_common.js。参数语义对齐桌面 C++：字符串参数一律 str() 化，可选参数仅 undefined 视为缺省（显式 null 变 `"null"`）。Rhino 不进 APK。
 
 ## 在线歌曲下载
 
@@ -316,7 +318,7 @@ util.hexDecode('e99f...'); // hex（大小写均可，偶数长度）-> UTF-8；
 
 ### 内置网易云音乐
 
-builtin.netease（网易云音乐）自动安装/资源更新，保留启停与默认音质，可禁用不可删除。使用 music.163.com 公开未加密 API，UA Mozilla/5.0、网易云 Referer、form-urlencoded、基础 Cookie `os=pc; appver=2.9.7; NMTID=0`；可手动粘贴登录 Cookie，但不提供网页登录或解锁。
+网易云音乐不再随 APK 捆绑：脚本经 mmplayer `dev-plugin` 分支（`plugins/netease.js`，id `mm.netease`）分发，按 URL（单个或批量）或 SAF 文件导入；仓库内 `src/test/resources/plugins/netease.js` 副本仅供 JVM Rhino 测试。旧安装的内置条目 id 为 `builtin.netease`，保留并继续工作，可禁用也可删除。使用 music.163.com 公开未加密 API，UA Mozilla/5.0、网易云 Referer、form-urlencoded、基础 Cookie `os=pc; appver=2.9.7; NMTID=0`；可手动粘贴登录 Cookie，但不提供网页登录或解锁。
 
 - 推荐歌单/排行榜返回 albums，搜索 type 1/10/1000 对应 song/album/playlist。
 - 歌单详情获取 trackIds，每页 100 首用 song/detail 补全，再按原 trackIds 顺序排列；专辑按 album/{id} 返回的 songs 分页。
@@ -327,7 +329,7 @@ builtin.netease（网易云音乐）自动安装/资源更新，保留启停与�
 
 ### 内置歌词来源、匹配与翻译
 
-默认依次 builtin.lyrics.netease → builtin.lyrics.qq → builtin.lyrics.kuwo，均启用。设置可上移/下移/启停，顺序持久保存；导入插件排在默认来源后并可自由调整。内部共享 lyrics_common.js（仅解析工具），不是单独的可导入插件。
+歌词来源同样是可导入插件（`dev-plugin` 分支 `lyrics-netease.js` / `lyrics-qq.js` / `lyrics-kuwo.js`，id `mm.lyrics.netease` / `mm.lyrics.qq` / `mm.lyrics.kuwo`）。默认优先级为 builtin.lyrics.netease → builtin.lyrics.qq → builtin.lyrics.kuwo（旧安装的内置条目，legacy id 在前）其后 mm.lyrics.*（新导入），均启用。设置可上移/下移/启停，顺序持久保存；导入的插件可自由调整。lyrics_common.js 仍是主机库（仅解析工具，所有上下文预载），不是单独的可导入插件。
 
 评分在主机（`lyrics/LyricMatcher.kt`）统一进行；共享脚本 lyrics_common.js 只提供 JSON/LRC 解析与译文合并等工具。小写/标点标准化，括号中的 Live、伴奏等版本单独记录（「完整版 / 无损 / MV」等宣传词不算版本）。评分：0.6 标题编辑距离相似度 + 0.3 多歌手交集比例 + 0.1 时长相似度；任一方缺歌手或时长时该项按中性 0.5 计；已知时长差超过 10 秒直接拒绝。候选的歌名和歌手（均至少 2 字）都原样出现在原始标题中时，至少计 0.9 + 0.1×时长分（用于「周传雄《黄昏》完整版」、B 站标题）。版本不同在所有情况下扣 0.2，接受阈值 0.72。它是启发式，仍可能误匹配翻唱/重名版本。
 
@@ -357,7 +359,7 @@ var cookie = env.get('cookie'); // 字符串或 null，只读，实时读取本�
 var all = env.getAll();         // 新 JSON 对象，只含本插件声明的变量，不含请求头规则
 ```
 
-userVariables 可省略；最多 30 项，key 必须 `[A-Za-z_][A-Za-z0-9_]{0,79}` 且唯一，name 非空/最长 100，hint 可选字符串（主机截断到 1000 字符），secret/multiline 必须是真正布尔值。导入、内置更新和启用时检查声明。空表单值视为未设置，env.get 返回 null，未知/未声明 key 也为 null。所有值均按字符串传递，最多 65536 字符/值。
+userVariables 可省略；最多 30 项，key 必须 `[A-Za-z_][A-Za-z0-9_]{0,79}` 且唯一，name 非空/最长 100，hint 可选字符串（主机截断到 1000 字符），secret/multiline 必须是真正布尔值。导入和启用时检查声明。空表单值视为未设置，env.get 返回 null，未知/未声明 key 也为 null。所有值均按字符串传递，最多 65536 字符/值。
 
 设置 → 插件「配置 / 登录」打开独立详情页，按声明生成表单。secret 默认密码显示，可手动显示；multiline 允许粘贴多行。保存/清除立即更新 env 和网络规则，不需要重启；已启用插件的 onConfigChanged 在保存完成后于其专属线程调用，让插件清掉自己的缓存。钩子失败/超时不会回滚已加密保存的配置，界面会明确提示。禁用插件不执行钩子，重新启用的新上下文会读取当前值。
 
@@ -440,7 +442,7 @@ getRecommendCategories() // ->
 
 ### 内置国内电台 builtin.radio.cn
 
-自动安装/资源更新，可禁用不可删除，searchTypes 只为 song，没有音质/歌词函数。来源如下：
+不再随 APK 捆绑：脚本经 `dev-plugin` 分支（`plugins/radio-cn.js`，id `mm.radio-cn`；旧安装的内置条目为 `builtin.radio.cn`）分发，按 URL 或 SAF 文件导入，可禁用也可删除；searchTypes 只为 song，没有音质/歌词函数。来源如下：
 
 - **蜻蜓**：regions 与 channel categories；省份/分类 id 都调用 `/categories/{id}/channels`，不是 GB/T 省份代码。列表分页 30、使用 Data.total，Success 必须为 ok；搜索包含 channel_live。getMediaSource 动态生成 `/live/{id}/64k.mp3`，ts 为当前 Unix 秒+3600 的小写 hex，message=`app_id=web&path=`+encodeURIComponent(path)+`&ts=`+ts，用 `Lwrpu$K5oP` 的 HMAC-MD5，主 lhttp.qtfm.cn / 备用 lhttp.qingting.fm。只保存 stationId，不永久保存签名 URL。
 - **喜马拉雅**：homepage categories、national/network/category/province，分页 30，ret=0；打包 31 省份 GB/T 2260 代码。保存返回 playUrl（不要根据 stationId 编造地址），HTTP 升级 HTTPS，依次 aac64→ts64→aac24→ts24；搜索只过滤浏览过的本地缓存。
