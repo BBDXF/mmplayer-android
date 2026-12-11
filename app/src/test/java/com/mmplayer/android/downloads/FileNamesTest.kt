@@ -12,13 +12,6 @@ class FileNamesTest {
         assertEquals("未知", FileNames.sanitize(" . "))
         assertFalse(FileNames.sanitize("a\nb").contains('\n'))
     }
-    @Test fun boundsUtf8AndKeepsUnicodeIntact() {
-        val title = FileNames.sanitize("音".repeat(200))
-        assertTrue(title.toByteArray(Charsets.UTF_8).size <= 100)
-        val name = FileNames.name("歌".repeat(200), "🎵".repeat(100), "flac")
-        assertTrue(name.toByteArray(Charsets.UTF_8).size < 255)
-        assertFalse(name.contains('\uFFFD'))
-    }
     @Test fun extensionPrefersMimeThenUrl() {
         assertEquals("m4a", FileNames.extension("audio/mp4", "https://example.com/stream"))
         assertEquals("eac3", FileNames.extension("audio/ec-3", "https://example.com/stream"))

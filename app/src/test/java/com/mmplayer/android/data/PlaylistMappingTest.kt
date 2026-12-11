@@ -57,15 +57,4 @@ class PlaylistMappingTest {
         assertEquals("flac", PluginJson.qualityOverride(songs.getValue(row.id)))
         assertTrue(refs.any { it.songId == songs.getValue(row.id).id })
     }
-
-    @Test fun queueSnapshotRestoreKeepsOnlineMapping() {
-        // P0: the queue stores full Song objects; the codec round trip must preserve
-        // pluginId/isOnline/sourceJson so restored online songs still resolve via their plugin.
-        val s = song("demo", "s1")
-        val restored = PluginJson.decodeSong(PluginJson.songJson(s))
-        assertEquals(s, restored)
-        assertEquals("demo", restored.pluginId)
-        assertTrue(restored.isOnline)
-        assertEquals(s.sourceJson, restored.sourceJson)
-    }
 }

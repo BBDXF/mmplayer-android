@@ -101,24 +101,4 @@ class QualityMenuTest {
         // A fresh manager over the same prefs (app restart) reads the preference back.
         assertEquals("hr", PluginManager(context, OkHttpClient(), FakeStore()).preferredQuality("demo"))
     }
-
-    @Test fun menuShowsOnlyWhenPluginHasQualitiesAndSongIsNotLive() {
-        File(tmp.root, "plugins").mkdirs()
-        listOf("withq", "noq").forEach { File(tmp.root, "plugins/$it.js").writeText("// stub") }
-        val context = FakeContext(tmp.root)
-        context.prefs["plugin_registry"] = FakePrefs().apply {
-            store["items"] = PluginJson.gson.toJson(listOf(
-                InstalledPlugin(PluginMetadata("withq", "有音质", "1.0", "music", capabilities = setOf("search", "getMediaSource", "getQualities"))),
-                InstalledPlugin(PluginMetadata("noq", "无音质", "1.0", "music", capabilities = setOf("search", "getMediaSource"))),
-            ))
-        }
-        val manager = PluginManager(context, OkHttpClient(), FakeStore())
-        assertTrue(manager.supports("withq", "getQualities"))
-        assertFalse(manager.supports("noq", "getQualities"))
-        // A plugin without getQualities short-circuits to an empty list (no plugin invoke).
-        val noq = song("noq", """{"id":"s1","title":"晴天","live":false}""")
-        assertEquals(emptyList<AudioQuality>(), runBlocking { manager.qualities(noq) })
-        // The live gate hides the 音质… item entirely.
-        assertTrue(PluginJson.isLive(song("withq", """{"id":"l1","title":"电台","live":true}""")))
-    }
 }

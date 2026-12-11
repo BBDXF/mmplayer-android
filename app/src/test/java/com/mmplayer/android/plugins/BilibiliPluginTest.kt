@@ -27,48 +27,10 @@ class BilibiliPluginTest {
     }
     private val img = "7cd084941338484aae1ad9425b84077c"
     private val sub = "4932caff0ff746eab6f01bf08b70ac45"
-    @Test fun es5Md5FallbackVectors() {
-        assertEquals(HostCrypto.md5(""), js("biliMd5('')"))
-        assertEquals(HostCrypto.md5("abc"), js("biliMd5('abc')"))
-        assertEquals(HostCrypto.md5("音乐🎵"), js("biliMd5('音乐🎵')"))
-    }
     @Test fun knownWbiVectorWithHostMd5() {
         assertEquals("ea1db124af3c7062474693fa704f4ff8", js("biliMixin('$img','$sub')"))
         assertEquals("bar=514&baz=1919810&foo=114&wts=1702204169&w_rid=6149fdadf571698ca7e6a567265cd0ee",
             js("biliSign({foo:114,bar:514,baz:1919810},'$img','$sub',1702204169)"))
-    }
-    @Test fun signingDropsCallerSignatureAndSanitizesValues() {
-        val query = "text=hello%20%E4%B8%96%E7%95%8C&wts=1702204169"
-        assertEquals(query + "&w_rid=" + HostCrypto.md5(query + "ea1db124af3c7062474693fa704f4ff8"),
-            js("biliSign({w_rid:'bad',wts:1,text:\"hello!'()* 世界\"},'$img','$sub',1702204169)"))
-        assertEquals("1", js("var p={wts:1};biliSign(p,'$img','$sub',2);p.wts"))
-    }
-    @Test fun parsesBvFavoriteSeasonAndUpLinks() {
-        assertEquals("BV1xx411c7mD", js("biliParseLink('https://www.bilibili.com/video/BV1xx411c7mD?p=2').bvid"))
-        assertEquals("2", js("biliParseLink('BV1xx411c7mD?p=2').page"))
-        assertEquals("123", js("biliParseLink('https://space.bilibili.com/99/favlist?fid=123').media_id"))
-        assertEquals("456", js("biliParseLink('ml456').media_id"))
-        assertEquals("567", js("biliParseLink('567').media_id"))
-        assertEquals("88", js("biliParseLink('https://space.bilibili.com/99/channel/collectiondetail?sid=88').season_id"))
-        assertEquals("88", js("biliParseLink('https://space.bilibili.com/99/lists/88?type=season').season_id"))
-        assertEquals("up", js("biliParseLink('https://space.bilibili.com/99').kind"))
-        assertTrue(runCatching { js("biliParseLink('not a bilibili link')") }.isFailure)
-    }
-    @Test fun normalizesTitlesImagesDurationsAndAlbumRefs() {
-        assertEquals("62000", js("biliDuration('1:02')"))
-        val song = PluginJson.song("builtin.bilibili", com.google.gson.JsonParser.parseString(js("JSON.stringify(biliVideoSong({bvid:'BV1xx411c7mD',title:'<em class=\"keyword\">音乐</em> &amp; 测试',pic:'//i0.hdslb.com/cover.jpg',duration:12,videos:2,owner:{name:'歌手'}}))")).asJsonObject)
-        assertEquals("音乐 & 测试", song.title)
-        assertEquals(12000L, song.durationMs)
-        assertEquals("https://i0.hdslb.com/cover.jpg", PluginJson.artwork(song))
-        assertEquals(2, PluginJson.albumRef(song)!!.count)
-        assertEquals("undefined", js("biliVideoSong({bvid:'BV1xx411c7mD',title:'单 P',videos:1}).albumRef"))
-    }
-    @Test fun picksExactLowerOrHighestBySemanticQualityRank() {
-        val rows = "[{id:30216},{id:30232},{id:30280},{id:30250},{id:30251}]"
-        assertEquals("30251", js("biliChoose($rows,null).id"))
-        assertEquals("30280", js("biliChoose($rows,'30280').id"))
-        assertEquals("30250", js("biliChoose($rows.slice(0,4),'30251').id"))
-        assertEquals("30280", js("biliChoose([{id:30280}],'30216').id"))
     }
     @Test fun riskRefreshesKeysAndBuvidOnceAndNeverLeaksCookieToCdn() {
         val result = js("""

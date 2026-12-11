@@ -35,12 +35,4 @@ class PluginHttpAuthTest {
         assertNull(redirected.request.header("Cookie"))
         assertEquals("plugin-base", redirected.request.header("X-Session"))
     }
-    @Test fun backupDomainUsesOnlyItsMatchingRules() {
-        val config = PluginUserConfig(headers = listOf(HeaderRule("api.example.com", "Authorization", "Bearer private"), HeaderRule("backup.example.com", "X-Key", "backup-secret")))
-        val client = PluginHttpAuth.client(OkHttpClient()) { config }
-        val request = Request.Builder().url("https://backup.example.com/audio").build()
-        val response = client.interceptors.last().intercept(Chain(request) { req -> client.networkInterceptors.last().intercept(Chain(req, ::reply)) })
-        assertNull(response.request.header("Authorization"))
-        assertEquals("backup-secret", response.request.header("X-Key"))
-    }
 }

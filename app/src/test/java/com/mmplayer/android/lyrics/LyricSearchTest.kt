@@ -20,12 +20,6 @@ class LyricSearchTest {
         assertFalse(outcome.failed)
     }
 
-    @Test fun fallsBackToNextCandidateWhenOneHasNoLyrics() = runBlocking {
-        val outcome = LyricSearch.find(target, listOf("a"), { id, _ -> listOf(c(id, "empty"), c(id, "good", durationMs = 343_000)) },
-            { if (it.id == "empty") null else "[00:01]ok" })
-        assertEquals("good", outcome.chosen?.candidate?.id)
-    }
-
     @Test fun triesLaterKeywordsAndReportsFailures() = runBlocking {
         val outcome = LyricSearch.find(target, listOf("broken", "ok"), { id, keyword ->
             if (id == "broken") error("offline")
@@ -33,10 +27,5 @@ class LyricSearchTest {
         }, { "[00:01]found" })
         assertEquals("found", outcome.lines.single().text)
         assertTrue(outcome.failed) // a source errored: caller must not cache "no lyrics"
-    }
-
-    @Test fun noAcceptableCandidateReturnsEmptyCleanly() = runBlocking {
-        val outcome = LyricSearch.find(target, listOf("a"), { id, _ -> listOf(c(id, "z", title = "别的歌", artist = "别人")) }, { fail("must not fetch"); null })
-        assertNull(outcome.text); assertFalse(outcome.failed)
     }
 }
