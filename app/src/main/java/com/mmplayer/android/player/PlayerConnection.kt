@@ -398,6 +398,8 @@ class PlayerConnection(context: Context) {
         if (next && songs.isNotEmpty()) {
             val after = newOrder.indexOf(cur) + 1
             newOrder.add(after.coerceIn(0, newOrder.size), insertAt)
+        } else {
+            newOrder.add(insertAt)
         }
         playOrder = newOrder
         if (cur < 0) cur = 0
@@ -450,13 +452,15 @@ class PlayerConnection(context: Context) {
     fun move(from: Int, to: Int) {
         if (from == to || from !in songs.indices || to !in songs.indices) return
         songs = songs.toMutableList().apply { add(to, removeAt(from)) }
-        playOrder = playOrder.map { o ->
+        // No shuffle ⇒ order is always the identity (rows follow list order); shuffle keeps the
+        // playback sequence stable while rows move (move is disabled in the shuffle UI anyway).
+        playOrder = if (shuffleOn) playOrder.map { o ->
             when {
                 o == from -> to
                 o > from -> o - 1 + if (o - 1 >= to) 1 else 0
                 else -> o + if (o >= to) 1 else 0
             }
-        }
+        } else songs.indices.toList()
         cur = when {
             cur == from -> to
             cur > from -> cur - 1 + if (cur - 1 >= to) 1 else 0
