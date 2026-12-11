@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -25,11 +26,14 @@ import androidx.core.content.ContextCompat
 import com.mmplayer.android.MmApplication
 import com.mmplayer.android.MainActivity
 import com.mmplayer.android.R
+import com.mmplayer.android.data.Song
 import com.mmplayer.android.plugins.PluginJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * MediaSessionCompat host for [PlayerConnection]: session commands (play/pause/prev/next/
@@ -56,6 +60,10 @@ class PlaybackService : Service() {
     private var focusRequested = false
     private var noisyPaused = false
     private var ducked = false
+    private var wasPlayingBeforeFocus = false
+    private var preDuckVolume: String? = null
+    @Volatile private var coverBitmap: Bitmap? = null
+    private var coverAttemptedId: String? = null
 
     inner class LocalBinder : Binder() {
         val service: PlaybackService get() = this@PlaybackService
@@ -64,18 +72,34 @@ class PlaybackService : Service() {
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         val conn = container.player
         when (change) {
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (conn.isPlaying.value) conn.pause()
+            // Permanent loss: pause; a later GAIN does not resume.
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                wasPlayingBeforeFocus = false
+                if (conn.isPlaying.value) conn.pause()
+            }
+            // Transient: pause and remember, so GAIN can resume (merged with noisyPaused).
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                wasPlayingBeforeFocus = conn.isPlaying.value
+                if (conn.isPlaying.value) conn.pause()
+            }
+            // Transient duck: lower the volume but keep the stream alive (pause/resume would
+            // re-resolve plugin songs over the network); remember the pre-duck volume.
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (!ducked && conn.isPlaying.value) {
                 ducked = true
+                preDuckVolume = conn.engine.getProperty("volume")?.takeIf { it.isJsonPrimitive }?.asString
                 conn.engine.setProperty("volume", "20")
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (ducked) {
                     ducked = false
-                    conn.engine.setProperty("volume", "100")
+                    conn.engine.setProperty("volume", preDuckVolume ?: "100")
+                    preDuckVolume = null
                 }
                 if (noisyPaused) {
                     noisyPaused = false
+                    conn.resume()
+                } else if (wasPlayingBeforeFocus) {
+                    wasPlayingBeforeFocus = false
                     conn.resume()
                 }
             }
@@ -145,14 +169,23 @@ class PlaybackService : Service() {
             song != null -> PlaybackStateCompat.STATE_PAUSED
             else -> PlaybackStateCompat.STATE_NONE
         }
-        song?.let {
-            session.setMetadata(MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, it.title)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, it.artist)
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, it.album)
-                .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, it.id)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, it.durationMs)
-                .build())
+        song?.let { s ->
+            // Lock-screen/notification art: cached bitmap when known, else load off the main
+            // thread and re-sync once (embedded-only; folder fallback is the cover lane's).
+            val cached = SongCoverCache.get(s.id)
+            coverBitmap = cached
+            session.setMetadata(metadataFor(s, cached).build())
+            if (cached == null && coverAttemptedId != s.id) {
+                coverAttemptedId = s.id
+                scope.launch {
+                    val bmp = withContext(Dispatchers.IO) { SongCoverCache.loadEmbedded(this@PlaybackService, s.id, s.uri) }
+                    if (bmp != null && container.player.current.value?.id == s.id) {
+                        coverBitmap = bmp
+                        session.setMetadata(metadataFor(s, bmp).build())
+                        updateNotification()
+                    }
+                }
+            }
         }
         session.setPlaybackState(PlaybackStateCompat.Builder()
             .setState(state, conn.position.value.coerceAtLeast(0), 1f)
@@ -203,7 +236,7 @@ class PlaybackService : Service() {
             .setMediaSession(session.sessionToken)
             .setShowActionsInCompactView(0, 1, 2)
         val playPauseIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_music)
             .setContentTitle(song?.title ?: "mmplayer")
             .setContentText(song?.artist.orEmpty())
@@ -217,7 +250,22 @@ class PlaybackService : Service() {
             .addAction(NotificationCompat.Action(android.R.drawable.ic_media_previous, "上一首", servicePending(ACTION_PREV)))
             .addAction(NotificationCompat.Action(playPauseIcon, if (playing) "暂停" else "播放", servicePending(ACTION_PLAY_PAUSE)))
             .addAction(NotificationCompat.Action(android.R.drawable.ic_media_next, "下一首", servicePending(ACTION_NEXT)))
-            .build()
+        // Art: largeIcon on 24-25 and the shade; API 26+ lock screens read the ART bitmap from
+        // the session metadata (syncSession) — the androidx MediaStyle exposes no
+        // setMediaMetadata (framework android.media.session.MediaStyle only).
+        coverBitmap?.let { builder.setLargeIcon(it) }
+        return builder.build()
+    }
+
+    private fun metadataFor(s: Song, art: Bitmap?): MediaMetadataCompat.Builder {
+        val builder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, s.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, s.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, s.album)
+            .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, s.id)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, s.durationMs)
+        if (art != null) builder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, art)
+        return builder
     }
 
     private fun servicePending(action: String) = PendingIntent.getService(this, action.hashCode(),

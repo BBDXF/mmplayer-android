@@ -103,7 +103,19 @@ class PlayerConnection(context: Context) {
     private var startAtMs: Long = 0
     /** Bumped on every play request; a late resolve of an older generation is dropped. */
     private var playGen: Int = 0
-    private var retryUsed: Boolean = false
+
+    /** Desktop recovery state machine: live backoff, in-place retry, error-skip counter. */
+    private val recovery = PlaybackRecovery()
+
+    // --- desktop srcState (player.ts:126): resolved source of the current online song -----------
+    private var srcGen: Int = -1
+    private var srcUrls: List<String> = emptyList()
+    private var srcAttempt: Int = 0
+    private var srcHeaders: Map<String, String> = emptyMap()
+    private var srcStartAt: Long = 0
+
+    /** Something is loaded into mpv (desktop pl.loaded); gates the recovery paths. */
+    private var loaded: Boolean = false
 
     // --- service binding --------------------------------------------------------------------------
     @Volatile private var service: PlaybackService? = null
@@ -203,10 +215,12 @@ class PlayerConnection(context: Context) {
      * getMediaSource at play time (never stored), headers split into UA/referer options +
      * http-header-fields, backupUrls fallback, one retry.
      */
-    private fun playSong(index: Int, startMs: Long = 0, resetRetry: Boolean = true) {
+    private fun playSong(index: Int, startMs: Long = 0) {
         if (index !in songs.indices) return
         val gen = ++playGen
-        if (resetRetry) retryUsed = false
+        recovery.onNewPlay(System.currentTimeMillis())
+        srcGen = -1
+        srcUrls = emptyList()
         cur = index
         startAtMs = 0
         val song = songs[index]
@@ -220,13 +234,17 @@ class PlayerConnection(context: Context) {
             // Load failure is deterministic, so no retry here; mid-playback errors still
             // arrive as EndFile(ERROR) → onPlayError.
             val path = resolveLocalPath(song.uri)
-            if (path != null && engine.load(path, startMs)) engine.play()
-            else {
+            if (path != null && engine.load(path, startMs)) {
+                loaded = true
+                engine.play()
+            } else {
+                loaded = false
                 _error.value = "无法播放 ${song.title}：" + (if (path == null) "本地路径无法解析" else "loadfile 失败")
                 sync()
             }
         } else {
             engine.command("stop")
+            loaded = false
             resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else startMs, gen)
         }
         persist()
@@ -265,8 +283,15 @@ class PlayerConnection(context: Context) {
                 if (gen != playGen) return@onSuccess
                 _quality.value = resolved.quality
                 _preview.value = resolved.preview
-                // BackupDataSource port: primary URL first, backupUrls on failure, item-scoped headers.
-                val urls = (listOf(resolved.url) + resolved.backupUrls).filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                // BackupDataSource port: primary URL first, up to 8 backups (desktop slice(0, 8)),
+                // item-scoped headers. srcState mirrors desktop's for recovery + backup stepping.
+                val urls = (listOf(resolved.url) + resolved.backupUrls.take(8))
+                    .filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                srcGen = gen
+                srcUrls = urls
+                srcAttempt = 0
+                srcHeaders = resolved.headers
+                srcStartAt = startMs
                 loadWithBackups(resolved.headers, urls, startMs, gen, 0, song)
             }.onFailure { e -> failPlay(song, gen, startMs, e.localizedMessage ?: "媒体解析失败") }
         }
@@ -275,6 +300,8 @@ class PlayerConnection(context: Context) {
     private fun loadWithBackups(headers: Map<String, String>, urls: List<String>, startMs: Long, gen: Int, attempt: Int, song: Song) {
         if (urls.isEmpty()) { failPlay(song, gen, startMs, "插件没有返回有效的 http(s) 地址"); return }
         if (engine.load(urls[attempt], startMs, headers)) {
+            srcAttempt = attempt
+            loaded = true
             engine.play()
             sync()
         } else if (attempt + 1 < urls.size) loadWithBackups(headers, urls, startMs, gen, attempt + 1, song)
@@ -283,15 +310,12 @@ class PlayerConnection(context: Context) {
 
     private fun failPlay(song: Song, gen: Int, startMs: Long, msg: String) {
         if (gen != playGen) return
-        if (!retryUsed) {
-            retryUsed = true
-            resolveAndLoad(song, startMs, gen)
-            return
-        }
-        // P2 hook: desktop's live restart with backoff (5 tries, counter reset after 30 s)
-        // and skipAfterError (3 in a row) live here.
+        // Desktop failPlay (player.ts:153-158): error, errors++, loaded=false, skip check.
+        loaded = false
+        recovery.noteError()
         _error.value = "无法播放 ${song.title}：$msg"
         sync()
+        skipAfterError(gen)
     }
 
     // --- engine events ------------------------------------------------------------------------------
@@ -304,8 +328,10 @@ class PlayerConnection(context: Context) {
     private fun onEngineEvent(event: MpvEvent) {
         when (event) {
             is MpvEvent.EndFile -> when (event.reason) {
-                MpvEndFileReason.EOF -> onEnded()
-                MpvEndFileReason.ERROR -> onPlayError(event.error)
+                // Desktop onMpv (player.ts:74-85): recovery gets first shot on eof/error.
+                MpvEndFileReason.EOF, MpvEndFileReason.ERROR -> if (!tryRecover(event.reason)) {
+                    if (event.reason == MpvEndFileReason.EOF) onEnded() else onPlayError(event.error)
+                }
                 else -> Unit // STOP/QUIT/REDIRECT: our own loadfile/stop
             }
             is MpvEvent.PlaybackRestart -> onPlaybackRestart()
@@ -314,6 +340,7 @@ class PlayerConnection(context: Context) {
     }
 
     private fun onEnded() {
+        recovery.noteEnded() // desktop player.ts:202
         if (repeatMode == RepeatMode.ONE) { playSong(cur, 0); return }
         val pos = playOrder.indexOf(cur)
         if (pos >= 0 && pos + 1 < playOrder.size) { playSongAtOrder(pos + 1, 0); return }
@@ -334,13 +361,66 @@ class PlayerConnection(context: Context) {
 
     private fun onPlayError(msg: String?) {
         val song = currentSong() ?: return
-        if (!retryUsed) {
-            retryUsed = true
-            playSong(cur, _position.value, resetRetry = false) // single retry from the current position
+        val gen = playGen
+        // tryRecover already ran (live restarts + the in-place retry); what is left:
+        val lastTried = srcUrls.isNotEmpty() && srcAttempt >= srcUrls.size - 1
+        if (song.pluginId != null && srcGen == gen && srcUrls.isNotEmpty() && loaded && !lastTried) {
+            // Desktop tryBackup (player.ts:146-152): mid-play error with backups remaining.
+            loadWithBackups(srcHeaders, srcUrls, srcStartAt, gen, srcAttempt + 1, song)
             return
         }
+        recovery.noteError()
         _error.value = "无法播放 ${song.title}：${msg ?: "error"}"
         sync()
+        skipAfterError(gen)
+    }
+
+    /**
+     * Desktop tryRecover (player.ts:92-116): online songs only, same generation, loaded.
+     * Live streams restart with 1/2/4/8/16 s backoff (full re-resolve, startAt 0, max 5,
+     * counter reset after 30 s); non-live songs retry once in place from the current
+     * position after the last backup URL also failed.
+     */
+    private fun tryRecover(reason: Int): Boolean {
+        val song = currentSong() ?: return false
+        if (song.pluginId == null) return false // desktop isOnline(t) guard
+        if (srcGen != playGen || srcUrls.isEmpty() || !loaded) return false // desktop srcState guard
+        if (PluginJson.isLive(song)) {
+            when (val decision = recovery.liveRecover(System.currentTimeMillis())) {
+                is LiveDecision.Retry -> {
+                    val g = playGen
+                    scope.launch {
+                        delay(decision.delayMs)
+                        if (g != playGen) return@launch
+                        recovery.markRetryExecuted(System.currentTimeMillis())
+                        resolveAndLoad(song, 0, g) // live: always restart at 0
+                    }
+                }
+                LiveDecision.GiveUp -> {
+                    _error.value = "直播中断，重试失败：${song.title}"
+                    loaded = false
+                    sync()
+                }
+            }
+            return true
+        }
+        if (reason == MpvEndFileReason.ERROR &&
+            recovery.canRetryInPlace(playGen, srcAttempt >= srcUrls.size - 1, _position.value)
+        ) {
+            resolveAndLoad(song, _position.value, playGen)
+            return true
+        }
+        return false
+    }
+
+    /** Desktop skipAfterError (player.ts:117-121): 300 ms, generation-checked against track changes. */
+    private fun skipAfterError(gen: Int) {
+        if (!recovery.shouldSkip(cur, songs.size)) return
+        scope.launch {
+            delay(300)
+            if (gen != playGen) return@launch
+            next()
+        }
     }
 
     private fun onPlaybackRestart() {
@@ -475,6 +555,7 @@ class PlayerConnection(context: Context) {
             replaced = null
             _source.value = null
             if (engineReady) engine.stop()
+            loaded = false
         } else if (wasCurrent && engineReady && engine.state.value != EngineState.Idle) {
             playSong(cur, 0) // replay whatever shifted into the current slot
             return
@@ -511,6 +592,7 @@ class PlayerConnection(context: Context) {
 
     fun clear() {
         if (engineReady) engine.stop()
+        loaded = false
         songs = emptyList()
         playOrder = emptyList()
         cur = -1
