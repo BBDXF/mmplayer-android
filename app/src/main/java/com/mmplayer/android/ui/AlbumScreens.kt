@@ -27,7 +27,7 @@ import com.mmplayer.android.plugins.Album
 import com.mmplayer.android.plugins.AudioQuality
 import com.mmplayer.android.plugins.PluginJson
 
-val LocalAlbumOpener = staticCompositionLocalOf<(String, Album) -> Unit> { { _, _ -> } }
+val LocalAlbumOpener = staticCompositionLocalOf<(String, Album, String?) -> Unit> { { _, _, _ -> } }
 
 @Composable
 fun AlbumRow(album: Album, open: () -> Unit) {
@@ -52,7 +52,7 @@ fun AlbumCard(album: Album, open: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun AlbumDetailScreen(root: AppViewModel, pluginId: String, initial: Album, back: () -> Unit) {
+fun AlbumDetailScreen(root: AppViewModel, pluginId: String, initial: Album, kind: String? = null, back: () -> Unit) {
     val vm: AlbumViewModel = viewModel(factory = AlbumViewModel.Factory(root.container, root.onlineCache, pluginId, initial))
     val album by vm.album.collectAsStateWithLifecycle()
     val songs by vm.songs.collectAsStateWithLifecycle()
@@ -84,7 +84,7 @@ fun AlbumDetailScreen(root: AppViewModel, pluginId: String, initial: Album, back
     }
     val listContent: LazyListScope.() -> Unit = {
             error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
-            items(albums, key = { "album:${it.id}" }) { child -> AlbumRow(child) { open(pluginId, child) } }
+            items(albums, key = { "album:${it.id}" }) { child -> AlbumRow(child) { open(pluginId, child, kind) } }
             items(songs, key = { it.id }) { song -> SongRow(song, { root.container.player.play(songs, songs.indexOf(song), album.title) }, { selected = song }) }
             item { Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) {
                 if (hasMore) TextButton(onClick = { vm.loadNext() }, enabled = !loading) { Text(if (error == null) "加载更多" else "重试") }
@@ -92,7 +92,7 @@ fun AlbumDetailScreen(root: AppViewModel, pluginId: String, initial: Album, back
             } }
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("专辑详情", onBack = back)
+        ScreenHeader(if (kind == "playlist") album.title else "专辑详情", onBack = back)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (expanded) Row(Modifier.fillMaxSize()) {
             Column(Modifier.width(380.dp).fillMaxHeight().verticalScroll(rememberScrollState())) { infoPane() }
@@ -167,6 +167,50 @@ fun QualityDialog(vm: AppViewModel, song: Song?, pluginId: String, preferenceOnl
             if (preferenceOnly) {
                 OutlinedTextField(manual, { manual = it }, singleLine = true, modifier = Modifier.tvTextField(), label = { Text("自定义音质 ID（可选）") })
                 TextButton(onClick = { choose(manual.ifBlank { "highest" }) }) { Text("保存默认音质") }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = dismiss) { Text("取消") } })
+}
+
+/**
+ * Desktop onlinepage.tsx:282-318 — the online row's inline quality menu. Sets the plugin-level
+ * preferred quality (takes effect on the next playback): the first item clears the preference
+ * (= desktop deletes the cfg entry), the rest are the plugin's getQualities for this song.
+ */
+@Composable
+fun QualityMenuDialog(vm: AppViewModel, song: Song, pluginId: String, dismiss: () -> Unit) {
+    val preferred by vm.container.plugins.preferredQualities.collectAsStateWithLifecycle()
+    var qualities by remember { mutableStateOf<List<AudioQuality>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(song.id, pluginId) {
+        try { qualities = vm.container.plugins.qualities(song) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { error = e.localizedMessage ?: "获取音质失败" }
+    }
+    val current = preferred[pluginId]?.takeUnless { it == "highest" || it.isBlank() }
+    fun choose(quality: AudioQuality?) {
+        vm.action {
+            vm.container.plugins.setPreferredQuality(pluginId, quality?.id)
+            vm.message.value = if (quality == null) "音质：最高可用（下次播放生效）" else "音质：${quality.label}（下次播放生效）"
+            dismiss()
+        }
+    }
+    val list = qualities
+    AlertDialog(onDismissRequest = dismiss, title = { Text("音质…") }, text = {
+        Column(Modifier.heightIn(max = 360.dp)) {
+            when {
+                list == null && error == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 10.dp))
+                error != null -> Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                else -> {
+                    val loaded = list.orEmpty()
+                    if (loaded.isEmpty()) Text("没有可选的音质", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                    else LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        item { TextButton(onClick = { choose(null) }, modifier = Modifier.fillMaxWidth()) { Text((if (current == null) "✓ " else "") + "最高可用（默认）") } }
+                        items(loaded, key = { it.id }) { quality ->
+                            TextButton(onClick = { choose(quality) }, modifier = Modifier.fillMaxWidth()) { Text((if (current == quality.id) "✓ " else "") + quality.label) }
+                        }
+                    }
+                }
             }
         }
     }, confirmButton = { TextButton(onClick = dismiss) { Text("取消") } })

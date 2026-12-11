@@ -149,6 +149,9 @@ object PluginJson {
     }
     fun albumRef(song: Song): Album? = runCatching { album(JsonParser.parseString(song.sourceJson).asJsonObject.get("albumRef")) }.getOrNull()
     fun qualityOverride(song: Song): String? = runCatching { JsonParser.parseString(song.sourceJson).asJsonObject.get("_mmQualityId")?.asString }.getOrNull()
+    /** Resolve chain (desktop onlinepage.tsx:282-318 + PluginManager.resolve): explicit argument > per-song override > plugin preference; "highest"/blank = the plugin default. */
+    fun requestedQuality(song: Song, qualityId: String?, preferred: String?): String? =
+        (qualityId ?: qualityOverride(song) ?: preferred)?.takeUnless { it == "highest" || it.isBlank() }
     fun withQuality(song: Song, id: String): Song {
         val obj = JsonParser.parseString(song.sourceJson ?: error("歌曲缺少插件来源")).asJsonObject
         obj.addProperty("_mmQualityId", id)
