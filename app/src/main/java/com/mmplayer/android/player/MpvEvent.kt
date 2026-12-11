@@ -16,6 +16,13 @@ sealed interface MpvEvent {
     data object StartFile : MpvEvent
     data object Idle : MpvEvent
     data object Shutdown : MpvEvent
+    /**
+     * Fires on every file load and after every seek (mpv reset_playback_state) — a
+     * start signal, not a failure/recovery signal. Desktop player.ts has no handler.
+     * Do NOT re-resolve here: a P0 bug did exactly that for plugin songs and looped
+     * loadfile → playback-restart → loadfile forever (continuous crackle + duration
+     * flicker). Recovery lives in the EndFile path (tryRecover/onPlayError).
+     */
     data class PlaybackRestart(val reason: Int) : MpvEvent
     data object Seek : MpvEvent
     data class Log(val prefix: String, val level: String, val text: String) : MpvEvent

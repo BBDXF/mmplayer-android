@@ -348,7 +348,10 @@ class PlayerConnection(context: Context) {
                 }
                 else -> Unit // STOP/QUIT/REDIRECT: our own loadfile/stop
             }
-            is MpvEvent.PlaybackRestart -> onPlaybackRestart()
+            // PlaybackRestart is deliberately ignored: mpv fires it on every file load and
+            // after every seek (a start signal, not a recovery signal). Re-resolving there
+            // looped loadfile → playback-restart → loadfile forever for plugin songs.
+            // Recovery lives in the EndFile path above (tryRecover/onPlayError).
             else -> Unit
         }
     }
@@ -435,13 +438,6 @@ class PlayerConnection(context: Context) {
             if (gen != playGen) return@launch
             next()
         }
-    }
-
-    private fun onPlaybackRestart() {
-        // P2 hook point: desktop restarts live streams with backoff here. P0: plugin songs re-resolve.
-        val song = currentSong() ?: return
-        if (song.pluginId != null) resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else _position.value, ++playGen)
-        else sync()
     }
 
     // --- ops (UI contract) ----------------------------------------------------------------------------
