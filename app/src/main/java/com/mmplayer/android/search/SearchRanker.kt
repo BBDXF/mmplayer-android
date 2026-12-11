@@ -154,7 +154,7 @@ class SearchRanker {
         return -1
     }
 
-    /** term[j..] against units from i; pinyin: units match as a whole syllable (last may be a prefix), mixed: also own char / initial */
+    /** matches term (from offset j) against units from i; pinyin: units match as a whole syllable (last may be a prefix), mixed: also own char / initial */
     private fun walk(k: Key, i: Int, t: String, j: Int, mixed: Boolean, b: IntArray): Boolean {
         if (j >= t.length) return true
         if (i >= k.chars.size || ++b[0] > 4000) return false
