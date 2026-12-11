@@ -205,7 +205,7 @@ class PlaybackService : Service() {
         val playPauseIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_music)
-            .setContentTitle(song?.title ?: "安迪音乐")
+            .setContentTitle(song?.title ?: "mmplayer")
             .setContentText(song?.artist.orEmpty())
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)

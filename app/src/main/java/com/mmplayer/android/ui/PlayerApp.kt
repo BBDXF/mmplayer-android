@@ -394,7 +394,7 @@ private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
                     catch (_: android.content.ActivityNotFoundException) { vm.message.value = "未找到浏览器，请访问 $url" }
                 }
                 SettingsGroup("关于", hint = "本地优先，无需账户。在线来源均由插件提供，使用第三方非官方接口，可能随时变动；仅安装可信插件。") {
-                    SettingsRow("AndyPlayer 安迪音乐", subtitle = "版本 ${info.versionName} (${code})" + if (debug) " · 调试版" else "", icon = Icons.Default.Info)
+                    SettingsRow("mmplayer", subtitle = "版本 ${info.versionName} (${code})" + if (debug) " · 调试版" else "", icon = Icons.Default.Info)
                     SettingsDivider()
                     SettingsRow("项目主页", subtitle = PROJECT_URL.removePrefix("https://"), icon = AppIcons.Link, onClick = { openUrl(PROJECT_URL) })
                     SettingsDivider()
