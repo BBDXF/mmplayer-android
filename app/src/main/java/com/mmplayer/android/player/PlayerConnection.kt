@@ -2,27 +2,57 @@ package com.mmplayer.android.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.C
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
-import android.os.Bundle
+import com.mmplayer.android.AndyApplication
 import com.mmplayer.android.data.Song
 import com.mmplayer.android.plugins.AudioQuality
 import com.mmplayer.android.plugins.PluginJson
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/**
+ * Repeat modes. Int values match the old media3 Player.REPEAT_MODE_* constants so the
+ * persisted QueueSnapshot.repeat and the UI keep working unchanged.
+ */
+object RepeatMode {
+    const val OFF = 0
+    const val ALL = 1
+    const val ONE = 2
+}
+
+/**
+ * Owns the [MpvPlayer] engine and the queue (port of desktop mmplayer app/player.ts:
+ * seq/one/all + shuffle with order-preserving restore, enqueue/playNext/removeAt/move/
+ * clear/jumpTo, EOF auto-advance). Binds [PlaybackService] for the MediaSession,
+ * notification and foreground handling; persistence through the existing QueueStore.
+ *
+ * Plugin songs resolve their media URL at the prepare boundary (never stored), like
+ * desktop's startOnline: getMediaSource → url + headers/UA/referer → engine.load, with
+ * backupUrls fallback and one retry.
+ */
 class PlayerConnection(context: Context) {
-    private val mainExecutor = ContextCompat.getMainExecutor(context)
+    private val appContext = context.applicationContext
+    private val container = (appContext as AndyApplication).container
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val controller = MutableStateFlow<MediaController?>(null)
-    private val future = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+
+    /** Lazily created so queue restore / service wiring never needs the native libs. */
+    val engine: MpvPlayer by lazy { MpvPlayer() }
+    private var engineReady = false
+
+    // --- public state (UI contract) -----------------------------------------------------------------
     private val _current = MutableStateFlow<Song?>(null)
     val current = _current.asStateFlow()
     private val _isPlaying = MutableStateFlow(false)
@@ -41,14 +71,9 @@ class PlayerConnection(context: Context) {
     private val _order = MutableStateFlow<List<Int>>(emptyList())
     /** Queue indices in actual playback order (differs from list order when shuffle is on). */
     val order = _order.asStateFlow()
-    private class Replaced(val songs: List<Song>, val index: Int, val positionMs: Long, val source: String?, val playing: Boolean)
-    private var replaced: Replaced? = null
-    private val _replacedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    /** Emits when play() replaced a different multi-song queue; the UI can offer undoReplace(). */
-    val replacedEvents = _replacedEvents.asSharedFlow()
     private val _shuffle = MutableStateFlow(false)
     val shuffle = _shuffle.asStateFlow()
-    private val _repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
+    private val _repeat = MutableStateFlow(RepeatMode.OFF)
     val repeat = _repeat.asStateFlow()
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
@@ -56,157 +81,450 @@ class PlayerConnection(context: Context) {
     val quality = _quality.asStateFlow()
     private val _preview = MutableStateFlow(false)
     val preview = _preview.asStateFlow()
+    private val _replacedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Emits when play() replaced a different multi-song queue; the UI can offer undoReplace(). */
+    val replacedEvents = _replacedEvents.asSharedFlow()
 
-    private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) { update(player) }
-        override fun onPlayerError(error: PlaybackException) { _error.value = "播放失败：${error.localizedMessage}" }
+    private class Replaced(val songs: List<Song>, val index: Int, val positionMs: Long, val source: String?, val playing: Boolean)
+    private var replaced: Replaced? = null
+
+    // --- queue state (list order is the original order; playOrder is the playback order) -------------------
+    private var songs: List<Song> = emptyList()
+    private var playOrder: List<Int> = emptyList()
+    private var cur: Int = -1
+    private var repeatMode: Int = RepeatMode.OFF
+    private var shuffleOn: Boolean = false
+    private var sourceLabel: String? = null
+    /** Restore position applied on the first play after a restart (desktop pl.startAt). */
+    private var startAtMs: Long = 0
+    /** Bumped on every play request; a late resolve of an older generation is dropped. */
+    private var playGen: Int = 0
+    private var retryUsed: Boolean = false
+
+    // --- service binding --------------------------------------------------------------------------
+    @Volatile private var service: PlaybackService? = null
+    private var serviceStarted = false
+    private val binderConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            service = (binder as? PlaybackService.LocalBinder)?.service
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { service = null }
     }
 
     init {
-        future.addListener({
-            try {
-                val value = future.get()
-                controller.value = value
-                value.addListener(listener)
-                update(value)
-            } catch (e: Exception) { _error.value = "无法连接播放器：${e.localizedMessage}" }
-        }, ContextCompat.getMainExecutor(context))
-        scope.launch {
-            while (isActive) {
-                controller.value?.let {
-                    _position.value = it.currentPosition.coerceAtLeast(0)
-                    _duration.value = it.duration.coerceAtLeast(0)
-                }
-                delay(250)
-            }
-        }
+        restoreQueue()
+        runCatching { appContext.bindService(Intent(appContext, PlaybackService::class.java), binderConnection, Context.BIND_AUTO_CREATE) }
     }
 
-    private fun update(player: Player) {
-        _current.value = player.currentMediaItem?.toSong()
-        val extras = player.currentMediaItem?.mediaMetadata?.extras
-        _quality.value = extras?.getString("qualityLabel")?.let { AudioQuality(extras.getString("qualityIdActual").orEmpty(), it) }
-        _preview.value = extras?.getBoolean("preview") ?: false
-        _isPlaying.value = player.isPlaying
-        _shuffle.value = player.shuffleModeEnabled
-        _repeat.value = player.repeatMode
-        _position.value = player.currentPosition.coerceAtLeast(0)
-        _duration.value = player.duration.coerceAtLeast(0)
-        _queue.value = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
-        _currentIndex.value = if (player.mediaItemCount > 0) player.currentMediaItemIndex else -1
-        _order.value = playbackOrder(player)
+    private fun startEngine() {
+        if (engineReady) return
+        engineReady = true
+        scope.launch { engine.state.collect { onEngineState(it) } }
+        scope.launch { engine.positionMs.collect { _position.value = it } }
+        scope.launch { engine.durationMs.collect { _duration.value = it } }
+        scope.launch { engine.events.collect { onEngineEvent(it) } }
+        scope.launch { while (isActive) { delay(5_000); if (_isPlaying.value) persist() } }
     }
 
-    private fun playbackOrder(player: Player): List<Int> {
-        val timeline = player.currentTimeline
-        if (timeline.isEmpty) return emptyList()
-        val shuffle = player.shuffleModeEnabled
-        val result = ArrayList<Int>(timeline.windowCount)
-        var i = timeline.getFirstWindowIndex(shuffle)
-        while (i != C.INDEX_UNSET && result.size < timeline.windowCount) {
-            result += i
-            i = timeline.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffle)
-        }
-        return result
+    private fun ensureStarted() {
+        if (serviceStarted) return
+        serviceStarted = true
+        runCatching { ContextCompat.startForegroundService(appContext, Intent(appContext, PlaybackService::class.java)) }
     }
 
-    fun play(songs: List<Song>, index: Int = 0, source: String? = null) {
-        if (songs.isEmpty()) return
-        scope.launch {
-            val player = withTimeoutOrNull(15_000) { controller.filterNotNull().first() }
-            if (player == null) { _error.value = "连接播放器超时，请重新打开应用"; return@launch }
-            _error.value = null
-            val old = _queue.value
-            replaced = if (old.size > 1 && old.map { it.id } != songs.map { it.id })
-                Replaced(old, player.currentMediaItemIndex, player.currentPosition, _source.value, player.isPlaying) else null
-            _source.value = source
-            val selected = index.coerceIn(songs.indices)
-            player.setMediaItems(songs.map { it.toMediaItem() }, selected, if (PluginJson.isLive(songs[selected])) C.TIME_UNSET else 0)
-            player.prepare()
-            player.play()
-            if (replaced != null) _replacedEvents.tryEmit(Unit)
-        }
+    // --- restore --------------------------------------------------------------------------------------
+
+    /** Restored paused with nothing loaded into mpv until the user presses play (desktop restore0). */
+    private fun restoreQueue() {
+        val saved = runCatching { container.queueStore.load() }.getOrNull() ?: return
+        if (saved.songs.isEmpty()) return
+        songs = saved.songs
+        shuffleOn = saved.shuffle
+        repeatMode = saved.repeat.coerceIn(0, 2)
+        playOrder = if (saved.shuffle && saved.shuffleOrder.size == songs.size && saved.shuffleOrder.all { it in songs.indices })
+            saved.shuffleOrder else songs.indices.toList()
+        cur = saved.index.coerceIn(songs.indices)
+        startAtMs = saved.positionMs.coerceAtLeast(0)
+        _shuffle.value = shuffleOn
+        _repeat.value = repeatMode
+        _position.value = startAtMs
+        _duration.value = songs.getOrNull(cur)?.durationMs ?: 0
+        updateQueueFlows()
     }
+
+    private fun updateQueueFlows() {
+        _queue.value = songs
+        _currentIndex.value = cur
+        _order.value = playOrder
+        _current.value = songs.getOrNull(cur)
+    }
+
+    private fun currentSong(): Song? = songs.getOrNull(cur)
+
+    // --- playback -----------------------------------------------------------------------------------
+
+    /** Replace the queue with [list] and start at [index] (shuffle: starts there, rest shuffled, order kept in the list). */
+    fun play(list: List<Song>, index: Int = 0, source: String? = null) {
+        if (list.isEmpty()) return
+        ensureStarted()
+        startEngine()
+        val old = songs
+        replaced = if (old.size > 1 && old.map { it.id } != list.map { it.id })
+            Replaced(old, cur, _position.value, sourceLabel, _isPlaying.value) else null
+        songs = list
+        sourceLabel = source
+        _source.value = source
+        val selected = index.coerceIn(list.indices)
+        playOrder = if (shuffleOn) shuffleKeep(list.indices.toList(), selected) else list.indices.toList()
+        playSong(selected, 0)
+        if (replaced != null) _replacedEvents.tryEmit(Unit)
+    }
+
     fun undoReplace() {
         val saved = replaced ?: return
-        val player = controller.value ?: return
         replaced = null
+        songs = saved.songs
+        sourceLabel = saved.source
         _source.value = saved.source
         val index = saved.index.coerceIn(saved.songs.indices)
-        player.setMediaItems(saved.songs.map { it.toMediaItem() }, index, if (PluginJson.isLive(saved.songs[index])) C.TIME_UNSET else saved.positionMs)
-        player.prepare()
-        if (saved.playing) player.play()
+        playOrder = if (shuffleOn) shuffleKeep(saved.songs.indices.toList(), index) else saved.songs.indices.toList()
+        ensureStarted()
+        startEngine()
+        playSong(index, saved.positionMs)
+        if (!saved.playing) engine.pause()
     }
-    fun enqueue(song: Song, next: Boolean = false) {
+
+    /**
+     * Prepare boundary: local file / plain stream → direct loadfile; plugin song →
+     * getMediaSource at play time (never stored), headers split into UA/referer options +
+     * http-header-fields, backupUrls fallback, one retry.
+     */
+    private fun playSong(index: Int, startMs: Long = 0) {
+        if (index !in songs.indices) return
+        val gen = ++playGen
+        retryUsed = false
+        cur = index
+        startAtMs = 0
+        val song = songs[index]
+        _error.value = null
+        _quality.value = null
+        _preview.value = false
+        updateQueueFlows()
+        if (song.pluginId == null) {
+            engine.load(song.uri, startMs)
+            engine.play()
+        } else {
+            engine.command("stop")
+            resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else startMs, gen)
+        }
+        persist()
+        sync()
+    }
+
+    private fun resolveAndLoad(song: Song, startMs: Long, gen: Int) {
         scope.launch {
-            val player = withTimeoutOrNull(15_000) { controller.filterNotNull().first() }
-            if (player == null) { _error.value = "连接播放器超时"; return@launch }
-            if (next) sendCommand(player, "andy.next", Bundle().apply { putString("song", PluginJson.songJson(song)) })
-            else player.addMediaItem(song.toMediaItem())
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            val result = withContext(Dispatchers.IO) { runCatching { container.plugins.resolve(song) } }
+            if (gen != playGen) return@launch
+            result.onSuccess { resolved ->
+                if (gen != playGen) return@onSuccess
+                _quality.value = resolved.quality
+                _preview.value = resolved.preview
+                // BackupDataSource port: primary URL first, backupUrls on failure, item-scoped headers.
+                val urls = (listOf(resolved.url) + resolved.backupUrls).filter { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                loadWithBackups(resolved.headers, urls, startMs, gen, 0, song)
+            }.onFailure { e -> failPlay(song, gen, startMs, e.localizedMessage ?: "媒体解析失败") }
         }
     }
+
+    private fun loadWithBackups(headers: Map<String, String>, urls: List<String>, startMs: Long, gen: Int, attempt: Int, song: Song) {
+        if (urls.isEmpty()) { failPlay(song, gen, startMs, "插件没有返回有效的 http(s) 地址"); return }
+        if (engine.load(urls[attempt], startMs, headers)) {
+            engine.play()
+            sync()
+        } else if (attempt + 1 < urls.size) loadWithBackups(headers, urls, startMs, gen, attempt + 1, song)
+        else failPlay(song, gen, startMs, "loadfile 失败")
+    }
+
+    private fun failPlay(song: Song, gen: Int, startMs: Long, msg: String) {
+        if (gen != playGen) return
+        if (!retryUsed) {
+            retryUsed = true
+            resolveAndLoad(song, startMs, gen)
+            return
+        }
+        // P2 hook: desktop's live restart with backoff (5 tries, counter reset after 30 s)
+        // and skipAfterError (3 in a row) live here.
+        _error.value = "无法播放 ${song.title}：$msg"
+        sync()
+    }
+
+    // --- engine events ------------------------------------------------------------------------------
+
+    private fun onEngineState(state: EngineState) {
+        _isPlaying.value = state.isPlaying
+        sync()
+    }
+
+    private fun onEngineEvent(event: MpvEvent) {
+        when (event) {
+            is MpvEvent.EndFile -> when (event.reason) {
+                MpvEndFileReason.EOF -> onEnded()
+                MpvEndFileReason.ERROR -> onPlayError(event.error)
+                else -> Unit // STOP/QUIT/REDIRECT: our own loadfile/stop
+            }
+            is MpvEvent.PlaybackRestart -> onPlaybackRestart()
+            else -> Unit
+        }
+    }
+
+    private fun onEnded() {
+        if (repeatMode == RepeatMode.ONE) { playSong(cur, 0); return }
+        val pos = playOrder.indexOf(cur)
+        if (pos >= 0 && pos + 1 < playOrder.size) { playSongAtOrder(pos + 1, 0); return }
+        if (repeatMode == RepeatMode.ALL || shuffleOn) {
+            if (shuffleOn && songs.size > 1) playOrder = playOrder.shuffled()
+            playSongAtOrder(0, 0)
+            return
+        }
+        // seq: queue finished
+        _position.value = 0
+        persist()
+        sync()
+    }
+
+    private fun playSongAtOrder(pos: Int, startMs: Long) {
+        playOrder.getOrNull(pos)?.let { playSong(it, startMs) }
+    }
+
+    private fun onPlayError(msg: String?) {
+        val song = currentSong() ?: return
+        if (!retryUsed) {
+            retryUsed = true
+            playSong(cur, _position.value) // single retry from the current position
+            return
+        }
+        _error.value = "无法播放 ${song.title}：${msg ?: "error"}"
+        sync()
+    }
+
+    private fun onPlaybackRestart() {
+        // P2 hook point: desktop restarts live streams with backoff here. P0: plugin songs re-resolve.
+        val song = currentSong() ?: return
+        if (song.pluginId != null) resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else _position.value, ++playGen)
+        else sync()
+    }
+
+    // --- ops (UI contract) ----------------------------------------------------------------------------
+
+    fun togglePlay() {
+        ensureStarted()
+        startEngine()
+        when {
+            cur < 0 && songs.isNotEmpty() -> playSong(0, 0)
+            !engineReady || engine.state.value == EngineState.Idle -> playSong(cur.coerceAtLeast(0), startAtMs)
+            _isPlaying.value -> pause()
+            else -> resume()
+        }
+    }
+
+    /** Session/notification play: re-resolve plugin songs (discard a URL resolved during a long pause). */
+    fun resume() {
+        ensureStarted()
+        startEngine()
+        val song = currentSong()
+        when {
+            song == null && songs.isNotEmpty() -> playSong(cur.coerceAtLeast(0), startAtMs)
+            song == null -> Unit
+            song.pluginId != null -> resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else _position.value, ++playGen)
+            engine.state.value == EngineState.Idle -> playSong(cur, startAtMs)
+            else -> engine.play()
+        }
+        sync()
+    }
+
+    fun pause() {
+        engine.pause()
+        sync()
+    }
+
+    fun next() {
+        if (playOrder.isEmpty()) return
+        val pos = playOrder.indexOf(cur)
+        if (pos >= 0 && pos + 1 < playOrder.size) { playSongAtOrder(pos + 1, 0); return }
+        if (repeatMode != RepeatMode.OFF || shuffleOn) {
+            if (shuffleOn && songs.size > 1) playOrder = playOrder.shuffled()
+            playSongAtOrder(0, 0)
+        }
+    }
+
+    fun previous() {
+        if (playOrder.isEmpty()) return
+        val song = currentSong()
+        if (song != null && !PluginJson.isLive(song) && _position.value > 3_000) return seek(0)
+        val pos = playOrder.indexOf(cur)
+        val target = when {
+            pos > 0 -> pos - 1
+            repeatMode != RepeatMode.OFF || shuffleOn -> playOrder.lastIndex
+            else -> 0
+        }
+        if (target >= 0) playSongAtOrder(target, 0)
+    }
+
+    fun seek(positionMs: Long) {
+        val song = currentSong() ?: return
+        if (PluginJson.isLive(song)) return // live streams have no timeline
+        val ms = positionMs.coerceAtLeast(0)
+        if (!engineReady || engine.state.value == EngineState.Idle) {
+            startAtMs = ms
+            _position.value = ms
+            return
+        }
+        engine.seekMs(ms)
+    }
+
+    /** jumpTo: start the queue entry [index] (desktop playIndex). */
+    fun select(index: Int) {
+        if (index !in songs.indices) return
+        ensureStarted()
+        startEngine()
+        playSong(index, 0)
+    }
+
+    fun enqueue(song: Song, next: Boolean = false) {
+        ensureStarted()
+        val insertAt = if (next && songs.isNotEmpty()) (cur + 1).coerceAtMost(songs.size) else songs.size
+        songs = songs.toMutableList().apply { add(insertAt, song) }
+        val newOrder = playOrder.map { if (it >= insertAt) it + 1 else it }.toMutableList()
+        if (next && songs.isNotEmpty()) {
+            val after = newOrder.indexOf(cur) + 1
+            newOrder.add(after.coerceIn(0, newOrder.size), insertAt)
+        }
+        playOrder = newOrder
+        if (cur < 0) cur = 0
+        updateQueueFlows()
+        persist()
+        sync()
+    }
+
     fun changeQuality(song: Song, qualityId: String) {
         if (PluginJson.isLive(song)) { _error.value = "直播不支持音质选择"; return }
         val updated = PluginJson.withQuality(song, qualityId)
-        val player = controller.value ?: return
-        if (player.currentMediaItem?.mediaId != song.id) { play(listOf(updated)); return }
-        _quality.value = null
-        sendCommand(player, "andy.quality", Bundle().apply { putString("songId", song.id); putString("qualityId", qualityId) })
-    }
-    private fun sendCommand(player: MediaController, action: String, args: Bundle) {
-        val future = player.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
-        future.addListener({
-            try {
-                if (future.get().resultCode != SessionResult.RESULT_SUCCESS) { _error.value = "播放器操作失败，请重试"; update(player) }
-            } catch (e: Exception) { _error.value = "播放器操作失败：${e.localizedMessage}" }
-        }, mainExecutor)
-    }
-    fun togglePlay() { controller.value?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } } }
-    fun next() { controller.value?.seekToNextMediaItem() }
-    fun previous() { controller.value?.let { if (it.currentMediaItem?.toSong()?.let(PluginJson::isLive) != true && it.currentPosition > 3000) it.seekTo(0) else it.seekToPreviousMediaItem() } }
-    fun seek(positionMs: Long) { controller.value?.let { if (it.currentMediaItem?.toSong()?.let(PluginJson::isLive) != true) it.seekTo(positionMs.coerceAtLeast(0)) } }
-    fun select(index: Int) {
-        controller.value?.let {
-            if (index !in 0 until it.mediaItemCount) return
-            it.seekToDefaultPosition(index)
-            if (it.playbackState == Player.STATE_IDLE) it.prepare()
-            it.play()
+        val index = songs.indexOfFirst { it.id == song.id }
+        if (index < 0) { play(listOf(updated)); return }
+        songs = songs.toMutableList().apply { set(index, updated) }
+        if (index == cur) {
+            ensureStarted()
+            startEngine()
+            _quality.value = null
+            playSong(cur, if (PluginJson.isLive(updated)) 0L else _position.value)
+            return
         }
-    }
-    fun remove(index: Int) {
-        controller.value?.let {
-            if (index !in 0 until it.mediaItemCount) return
-            _queue.value = _queue.value.toMutableList().apply { removeAt(index) }
-            it.removeMediaItem(index)
-            if (it.mediaItemCount == 0) _source.value = null
-        }
-    }
-    /** Updates the local mirror immediately so drag-to-reorder doesn't flicker while the controller round-trips. */
-    fun move(from: Int, to: Int) {
-        controller.value?.let {
-            if (from == to || from !in 0 until it.mediaItemCount || to !in 0 until it.mediaItemCount) return
-            _queue.value = _queue.value.toMutableList().apply { add(to, removeAt(from)) }
-            _currentIndex.value = when (val cur = _currentIndex.value) {
-                from -> to
-                in (minOf(from, to)..maxOf(from, to)) -> if (from < to) cur - 1 else cur + 1
-                else -> cur
-            }
-            it.moveMediaItem(from, to)
-            replaced = null
-        }
-    }
-    fun clear() {
-        controller.value?.let { it.stop(); it.clearMediaItems() }
-        _source.value = null
-    }
-    fun toggleShuffle() { controller.value?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
-    fun cycleRepeat() { controller.value?.let { it.repeatMode = (it.repeatMode + 1) % 3 } }
-    fun clearError() { _error.value = null }
-    fun release() {
-        controller.value?.removeListener(listener)
-        scope.cancel()
-        MediaController.releaseFuture(future)
+        updateQueueFlows()
+        persist()
+        sync()
     }
 
+    fun remove(index: Int) {
+        if (index !in songs.indices) return
+        val wasCurrent = index == cur
+        songs = songs.toMutableList().apply { removeAt(index) }
+        playOrder = playOrder.filter { it != index }.map { if (it > index) it - 1 else it }
+        if (index < cur) cur--
+        else if (wasCurrent && cur >= songs.size) cur = songs.size - 1
+        if (songs.isEmpty()) {
+            cur = -1
+            sourceLabel = null
+            replaced = null
+            _source.value = null
+            if (engineReady) engine.stop()
+        } else if (wasCurrent && engineReady && engine.state.value != EngineState.Idle) {
+            playSong(cur, 0) // replay whatever shifted into the current slot
+            return
+        }
+        updateQueueFlows()
+        persist()
+        sync()
+    }
+
+    /** Updates the local mirror immediately so drag-to-reorder doesn't flicker while the controller round-trips. */
+    fun move(from: Int, to: Int) {
+        if (from == to || from !in songs.indices || to !in songs.indices) return
+        songs = songs.toMutableList().apply { add(to, removeAt(from)) }
+        playOrder = playOrder.map { o ->
+            when {
+                o == from -> to
+                o > from -> o - 1 + if (o - 1 >= to) 1 else 0
+                else -> o + if (o >= to) 1 else 0
+            }
+        }
+        cur = when {
+            cur == from -> to
+            cur > from -> cur - 1 + if (cur - 1 >= to) 1 else 0
+            cur >= 0 -> cur + if (cur >= to) 1 else 0
+            else -> cur
+        }
+        replaced = null
+        updateQueueFlows()
+        persist()
+        sync()
+    }
+
+    fun clear() {
+        if (engineReady) engine.stop()
+        songs = emptyList()
+        playOrder = emptyList()
+        cur = -1
+        sourceLabel = null
+        startAtMs = 0
+        replaced = null
+        _source.value = null
+        _quality.value = null
+        _preview.value = false
+        updateQueueFlows()
+        persist()
+        sync()
+    }
+
+    fun toggleShuffle() {
+        shuffleOn = !shuffleOn
+        playOrder = if (shuffleOn) {
+            if (cur in songs.indices) shuffleKeep(songs.indices.toList(), cur) else songs.indices.toList().shuffled()
+        } else songs.indices.toList()
+        _shuffle.value = shuffleOn
+        _order.value = playOrder
+        persist()
+        sync()
+    }
+
+    fun cycleRepeat() {
+        repeatMode = (repeatMode + 1) % 3
+        _repeat.value = repeatMode
+        persist()
+        sync()
+    }
+
+    fun clearError() { _error.value = null }
+
+    /** Called by PlaybackService.onTaskRemoved/onDestroy (wait = lifecycle flush). */
+    fun saveQueue(wait: Boolean = false) = persist(wait)
+
+    fun release() {
+        scope.cancel()
+        runCatching { appContext.unbindService(binderConnection) }
+        if (engineReady) engine.destroy()
+        service = null
+    }
+
+    // --- helpers ------------------------------------------------------------------------------------
+
+    private fun shuffleKeep(indices: List<Int>, selected: Int): List<Int> =
+        listOf(selected) + indices.filter { it != selected }.shuffled()
+
+    private fun sync() { service?.syncSession() }
+
+    private fun persist(wait: Boolean = false) {
+        val song = currentSong()
+        val position = if (song != null && PluginJson.isLive(song)) 0L else _position.value
+        container.queueStore.save(QueueSnapshot(songs, cur.coerceAtLeast(0), position, shuffleOn, playOrder, repeatMode), wait)
+    }
 }

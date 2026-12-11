@@ -1,126 +1,279 @@
 package com.mmplayer.android.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
-import androidx.media3.common.Player
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
-import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
-import androidx.media3.session.SessionCommand
-import androidx.media3.session.SessionResult
-import androidx.media3.session.SessionError
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import android.os.Binder
 import android.os.Bundle
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.ListenableFuture
-import com.mmplayer.android.plugins.PluginJson
-import com.mmplayer.android.MainActivity
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.mmplayer.android.AndyApplication
-import kotlinx.coroutines.*
+import com.mmplayer.android.MainActivity
+import com.mmplayer.android.R
+import com.mmplayer.android.plugins.PluginJson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+/**
+ * MediaSessionCompat host for [PlayerConnection]: session commands (play/pause/prev/next/
+ * seek/toFront + the andy.quality/andy.next custom actions), transient audio focus with
+ * becoming-noisy handling, a PARTIAL_WAKE_LOCK while playing and a MediaStyle notification.
+ * The engine itself lives in PlayerConnection (same process, local binder).
+ */
+class PlaybackService : Service() {
+
+    companion object {
+        private const val NOTIF_ID = 1
+        private const val CHANNEL_ID = "mmplayer-playback"
+        const val ACTION_PREV = "com.mmplayer.android.player.PlaybackService.PREV"
+        const val ACTION_PLAY_PAUSE = "com.mmplayer.android.player.PlaybackService.PLAY_PAUSE"
+        const val ACTION_NEXT = "com.mmplayer.android.player.PlaybackService.NEXT"
+    }
+
     private val container get() = (application as AndyApplication).container
-    private var restoring = true
-    override fun onCreate() {
-        super.onCreate()
-        val player = ExoPlayer.Builder(this).setMediaSourceFactory(PluginMediaSourceFactory(this, container.plugins)).build().apply {
-            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-            setHandleAudioBecomingNoisy(true)
-            setWakeMode(C.WAKE_MODE_LOCAL)
-        }
-        val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        session = MediaSession.Builder(this, player).setSessionActivity(activity).setCallback(object : MediaSession.Callback {
-            override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                val commands = super.onConnect(session, controller).availableSessionCommands.buildUpon()
-                    .add(SessionCommand("andy.quality", Bundle.EMPTY)).add(SessionCommand("andy.next", Bundle.EMPTY)).build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
+    private lateinit var session: MediaSessionCompat
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var foreground = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var focusRequest: AudioFocusRequest? = null
+    private var focusRequested = false
+    private var noisyPaused = false
+    private var ducked = false
+
+    inner class LocalBinder : Binder() {
+        val service: PlaybackService get() = this@PlaybackService
+    }
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        val conn = container.player
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (conn.isPlaying.value) conn.pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if (!ducked && conn.isPlaying.value) {
+                ducked = true
+                conn.engine.setProperty("volume", "20")
             }
-            override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
-                try {
-                    val order = shuffleOrder(player)
-                    if (command.customAction == "andy.quality") {
-                        val song = player.currentMediaItem?.toSong() ?: error("没有当前歌曲")
-                        require(song.id == args.getString("songId") && song.pluginId != null && !PluginJson.isLive(song))
-                        val index = player.currentMediaItemIndex
-                        val position = player.currentPosition.coerceAtLeast(0)
-                        val updated = PluginJson.withQuality(song, args.getString("qualityId") ?: "highest")
-                        player.replaceMediaItem(index, updated.toMediaItem())
-                        player.setShuffleOrder(DefaultShuffleOrder(order.toIntArray(), System.nanoTime()))
-                        player.seekTo(index, position)
-                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                    } else if (command.customAction == "andy.next") {
-                        val song = PluginJson.decodeSong(args.getString("song") ?: error("没有歌曲"))
-                        val insert = if (player.mediaItemCount == 0) 0 else player.currentMediaItemIndex + 1
-                        val mapped = order.map { if (it >= insert) it + 1 else it }.toMutableList()
-                        val after = mapped.indexOf(player.currentMediaItemIndex) + 1
-                        mapped.add(after.coerceIn(0, mapped.size), insert)
-                        player.addMediaItem(insert, song.toMediaItem())
-                        player.setShuffleOrder(DefaultShuffleOrder(mapped.toIntArray(), System.nanoTime()))
-                        if (player.playbackState == Player.STATE_IDLE) player.prepare()
-                    } else return super.onCustomCommand(session, controller, command, args)
-                    save()
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } catch (_: Exception) { return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE)) }
-            }
-        }).build()
-        container.queueStore.load()?.let { saved ->
-            if (saved.songs.isNotEmpty()) {
-                player.setMediaItems(saved.songs.map { it.toMediaItem() }, saved.index, if (PluginJson.isLive(saved.songs[saved.index])) C.TIME_UNSET else saved.positionMs)
-                player.setShuffleOrder(DefaultShuffleOrder(saved.shuffleOrder.toIntArray(), System.nanoTime()))
-                player.shuffleModeEnabled = saved.shuffle
-                player.repeatMode = saved.repeat
-                player.playWhenReady = false
-                player.prepare()
-            }
-        }
-        restoring = false
-        player.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady && player.playbackState == Player.STATE_READY && player.currentMediaItem?.toSong()?.pluginId != null) {
-                    // Also covers system/notification play: discard a URL resolved during a long pause.
-                    val item = player.currentMediaItem ?: return
-                    val order = shuffleOrder(player)
-                    player.replaceMediaItem(player.currentMediaItemIndex, item)
-                    player.setShuffleOrder(DefaultShuffleOrder(order.toIntArray(), System.nanoTime()))
-                    if (PluginJson.isLive(item.toSong())) player.seekToDefaultPosition()
-                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (ducked) {
+                    ducked = false
+                    conn.engine.setProperty("volume", "100")
+                }
+                if (noisyPaused) {
+                    noisyPaused = false
+                    conn.resume()
                 }
             }
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (!restoring && events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
-                        Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED)) save()
-            }
-        })
-        scope.launch { while (isActive) { delay(5000); if (player.isPlaying) save() } }
-    }
-    private fun save(wait: Boolean = false) {
-        val player = session?.player ?: return
-        container.queueStore.save(QueueSnapshot((0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() },
-            player.currentMediaItemIndex.coerceAtLeast(0), if (player.currentMediaItem?.toSong()?.let(PluginJson::isLive) == true) 0 else player.currentPosition.coerceAtLeast(0), player.shuffleModeEnabled, shuffleOrder(player), player.repeatMode), wait)
-    }
-    private fun shuffleOrder(player: Player): List<Int> {
-        val timeline = player.currentTimeline
-        val order = mutableListOf<Int>()
-        var next = timeline.getFirstWindowIndex(true)
-        while (next != C.INDEX_UNSET && next !in order && next < player.mediaItemCount) {
-            order += next
-            next = timeline.getNextWindowIndex(next, Player.REPEAT_MODE_OFF, true)
         }
-        order.addAll((0 until player.mediaItemCount).filter { it !in order })
-        return order
     }
-    override fun onTaskRemoved(rootIntent: Intent?) { save(wait = true); super.onTaskRemoved(rootIntent) }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    private val noisyBroadcast = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            // Headphones unplugged etc.: pause unless focus gets reacquired (then resume).
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && container.player.isPlaying.value) {
+                container.player.pause()
+                noisyPaused = true
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val toFront = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        session = MediaSessionCompat(this, "mmplayer").apply {
+            setCallback(sessionCallback)
+            setSessionActivity(toFront)
+        }
+        createNotificationChannel()
+        ContextCompat.registerReceiver(this, noisyBroadcast, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        container.player // PlayerConnection restores the queue and binds back to us
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foreground) {
+            foreground = true
+            if (android.os.Build.VERSION.SDK_INT >= 34)
+                startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            else startForeground(NOTIF_ID, buildNotification())
+        } else updateNotification()
+        when (intent?.action) {
+            ACTION_PREV -> container.player.previous()
+            ACTION_PLAY_PAUSE -> container.player.togglePlay()
+            ACTION_NEXT -> container.player.next()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder = LocalBinder()
+
+    /** Called by PlayerConnection on every state/queue change. */
+    fun syncSession() {
+        val conn = container.player
+        val playing = conn.isPlaying.value
+        val song = conn.current.value
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (playing && wakeLock == null) {
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mmplayer:playback").apply {
+                setReferenceCounted(false)
+                acquire(12 * 60 * 60 * 1000L)
+            }
+        } else if (!playing && wakeLock != null) {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
+        }
+        if (playing && !focusRequested) requestFocus()
+        else if (!playing && conn.queue.value.isEmpty() && focusRequested) abandonFocus()
+        val state = when {
+            playing -> PlaybackStateCompat.STATE_PLAYING
+            song != null -> PlaybackStateCompat.STATE_PAUSED
+            else -> PlaybackStateCompat.STATE_NONE
+        }
+        song?.let {
+            session.setMetadata(MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, it.title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, it.artist)
+                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, it.album)
+                .putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, it.id)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, it.durationMs)
+                .build())
+        }
+        session.setPlaybackState(PlaybackStateCompat.Builder()
+            .setState(state, conn.position.value.coerceAtLeast(0), 1f)
+            .setActions(PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+            .build())
+        updateNotification()
+    }
+
+    private val sessionCallback = object : MediaSessionCompat.Callback() {
+        override fun onPlay() { container.player.resume() }
+        override fun onPause() { container.player.pause() }
+        override fun onSkipToNext() { container.player.next() }
+        override fun onSkipToPrevious() { container.player.previous() }
+        override fun onSeekTo(pos: Long) { container.player.seek(pos) }
+        override fun onCustomAction(action: String, extras: Bundle) {
+            val conn = container.player
+            runCatching {
+                when (action) {
+                    "andy.quality" -> {
+                        val song = conn.queue.value.firstOrNull { it.id == extras.getString("songId") } ?: error("没有当前歌曲")
+                        require(song.pluginId != null && !PluginJson.isLive(song))
+                        conn.changeQuality(song, extras.getString("qualityId") ?: "highest")
+                    }
+                    "andy.next" -> {
+                        conn.enqueue(PluginJson.decodeSong(extras.getString("song") ?: error("没有歌曲")), next = true)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- notification -------------------------------------------------------------------------------
+
+    private fun updateNotification() {
+        if (!foreground) return
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification())
+    }
+
+    private fun buildNotification(): Notification {
+        val conn = container.player
+        val song = conn.current.value
+        val playing = conn.isPlaying.value
+        val contentIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val style = androidx.media.app.NotificationCompat.MediaStyle()
+            .setMediaSession(session.sessionToken)
+            .setShowActionsInCompactView(0, 1, 2)
+        val playPauseIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_music)
+            .setContentTitle(song?.title ?: "安迪音乐")
+            .setContentText(song?.artist.orEmpty())
+            .setContentIntent(contentIntent)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setColorized(true)
+            .setStyle(style)
+            .addAction(NotificationCompat.Action(android.R.drawable.ic_media_previous, "上一首", servicePending(ACTION_PREV)))
+            .addAction(NotificationCompat.Action(playPauseIcon, if (playing) "暂停" else "播放", servicePending(ACTION_PLAY_PAUSE)))
+            .addAction(NotificationCompat.Action(android.R.drawable.ic_media_next, "下一首", servicePending(ACTION_NEXT)))
+            .build()
+    }
+
+    private fun servicePending(action: String) = PendingIntent.getService(this, action.hashCode(),
+        Intent(this, PlaybackService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "播放", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    // --- audio focus ----------------------------------------------------------------------------------
+
+    private fun requestFocus() {
+        focusRequested = true
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build())
+                .setOnAudioFocusChangeListener(focusListener)
+                .build()
+            focusRequest = request
+            am.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+        }
+    }
+
+    private fun abandonFocus() {
+        focusRequested = false
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (android.os.Build.VERSION.SDK_INT >= 26) focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        else @Suppress("DEPRECATION") am.abandonAudioFocus(focusListener)
+        focusRequest = null
+    }
+
+    // --- lifecycle ------------------------------------------------------------------------------------
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        container.player.saveQueue(wait = true)
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
-        save(wait = true)
+        container.player.saveQueue(wait = true)
         scope.cancel()
-        session?.run { player.release(); release() }
-        session = null
+        if (focusRequested) abandonFocus()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        runCatching { unregisterReceiver(noisyBroadcast) }
+        session.release()
+        foreground = false
         super.onDestroy()
     }
 }
