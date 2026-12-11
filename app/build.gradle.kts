@@ -23,9 +23,6 @@ android {
     defaultConfig {
         applicationId = "com.mmplayer.android"
         minSdk = 24
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-        }
         targetSdk = 35
         versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
         versionName = (findProperty("appVersionName") as String?) ?: git("describe", "--tags", "--dirty")?.removePrefix("v") ?: "0.0.0-dev"
@@ -52,6 +49,18 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
     }
+    // One APK per ABI instead of a single universal APK: each device only downloads its
+    // own libmpv / libmmplayer_mpv / QuickJS copies (~4x smaller per APK). AGP 8.7 takes
+    // the ABI set from the splits DSL when splits.abi is enabled without a universal APK
+    // (ndk.abiFilters + splits abi filters = configuration error), so the 4 ABIs that used
+    // to live in defaultConfig.ndk.abiFilters are declared here instead.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        }
+    }
     buildFeatures { compose = true }
     sourceSets.getByName("test").resources.srcDir("src/main/assets")
     compileOptions {
@@ -63,8 +72,14 @@ android {
     applicationVariants.all {
         val variant = this
         outputs.all {
-            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
-                "mmplayer-android-${variant.versionName}-${variant.buildType.name}.apk"
+            val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            // ABI splits produce one output per ABI; getFilter("ABI") is the ABI name
+            // (null when the variant isn't split), so the suffix keeps universal-style
+            // names unique: mmplayer-android-<ver>-<type>[-<abi>].apk
+            val abi = output.getFilter("ABI")
+            val abiSuffix = if (abi != null) "-$abi" else ""
+            output.outputFileName =
+                "mmplayer-android-${variant.versionName}-${variant.buildType.name}$abiSuffix.apk"
         }
     }
 }
