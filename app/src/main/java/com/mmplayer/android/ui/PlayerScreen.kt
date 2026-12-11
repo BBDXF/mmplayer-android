@@ -154,7 +154,7 @@ private fun PlayerBackdrop(song: Song?, bitmap: Bitmap?) {
  * onSurface into every Text/Icon without an explicit color (mixed black/white controls in light mode).
  */
 @Composable
-fun FullPlayerScreen(vm: AppViewModel, back: () -> Unit) = MaterialTheme(colorScheme = AndyDark, typography = AndyTypography, shapes = AndyShapes) {
+fun FullPlayerScreen(vm: AppViewModel, back: () -> Unit) = MaterialTheme(colorScheme = MmDark, typography = MmTypography, shapes = MmShapes) {
     CompositionLocalProvider(LocalContentColor provides Color.White) { FullPlayerContent(vm, back) }
 }
 

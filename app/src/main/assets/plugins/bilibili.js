@@ -182,7 +182,7 @@ function biliChoose(audio, requested) {
   return audio[audio.length-1];
 }
 var plugin = {
-  id:'builtin.bilibili',name:'哔哩哔哩',version:'1.1.0',author:'AndyPlayer（参考 AprDeci/bili-music）',type:'music',
+  id:'builtin.bilibili',name:'哔哩哔哩',version:'1.1.0',author:'MmPlayer（参考 AprDeci/bili-music）',type:'music',
   userVariables:[{key:'cookie',name:'登录 Cookie',hint:'SESSDATA=...; bili_jct=...; DedeUserID=...',secret:true,multiline:true}],
   login:{type:'webview',url:'https://passport.bilibili.com/login',cookieDomains:['bilibili.com']},
   onConfigChanged:function(){biliAccountCache=null;storage.set('wbi',null);},

@@ -10,7 +10,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.core.app.NotificationCompat
 import androidx.work.*
-import com.mmplayer.android.AndyApplication
+import com.mmplayer.android.MmApplication
 import com.mmplayer.android.MainActivity
 import com.mmplayer.android.R
 import kotlinx.coroutines.*
@@ -18,7 +18,7 @@ import okhttp3.Request
 import java.util.UUID
 
 class MusicDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    private val container get() = (applicationContext as AndyApplication).container
+    private val container get() = (applicationContext as MmApplication).container
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         var created: Uri? = null
         var call: okhttp3.Call? = null

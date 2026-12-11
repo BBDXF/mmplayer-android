@@ -20,6 +20,6 @@
 | 云听返回的中国之声播放地址 | HTTP 206，256 bytes，以 #EXTM3U 开始；服务端标为 application/octet-stream |
 | 央广静态 `https://ngcdn001.cnr.cn/live/zgzs/index.m3u8` | HTTP 206，249 bytes，实际 HLS 清单 |
 
-接口 GET 使用 UA AndyPlayer/1.0。云听 API 额外携带 equipmentId=0000、platformCode=WEB、timestamp/sign/JSON Content-Type；sign 按排序后的原始参数及毫秒时间戳计算。蜻蜓流用 HMAC-MD5 动态生成一小时后的十六进制 ts。没有使用认证账户。
+接口 GET 使用 UA MmPlayer/1.0。云听 API 额外携带 equipmentId=0000、platformCode=WEB、timestamp/sign/JSON Content-Type；sign 按排序后的原始参数及毫秒时间戳计算。蜻蜓流用 HMAC-MD5 动态生成一小时后的十六进制 ts。没有使用认证账户。
 
 这些结果只证明本次样例/网络可达，不是所有省份/每个电台/连续播放保证。Range 对蜻蜓 live MP3 被忽略，有限探测用 4096-byte 上限与超时；HLS 检查仅清单，没有持续取全部分段。喜马拉雅 category/network 和 Radio Browser fi1/nl1 镜像本次未单独重复 curl，按研究接口实现并用 mock 验证路径/降级。Android 原生 QuickJS、通知、后台持续播放、Live edge 行为仍需设备验证。

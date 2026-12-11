@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 val Accent = Color(0xFFFF4F6D)
 val AccentSoft = Color(0xFFFF8A9E)
 
-val AndyDark = darkColorScheme(
+val MmDark = darkColorScheme(
     primary = Accent, onPrimary = Color.White, primaryContainer = Color(0xFF4A1523), onPrimaryContainer = Color(0xFFFFD9DF),
     secondary = Color(0xFFB9A7FF), onSecondary = Color(0xFF1E1646), secondaryContainer = Color(0xFF2B2550), onSecondaryContainer = Color(0xFFE5DEFF),
     tertiary = Color(0xFF5FD4C4), background = Color(0xFF0D0D12), onBackground = Color(0xFFF2F2F6),
@@ -24,7 +24,7 @@ val AndyDark = darkColorScheme(
     outline = Color(0xFF4A4A58), outlineVariant = Color(0xFF2E2E39), error = Color(0xFFFF6B6B),
 )
 
-val AndyLight = lightColorScheme(
+val MmLight = lightColorScheme(
     primary = Color(0xFFE5254A), onPrimary = Color.White, primaryContainer = Color(0xFFFFDADF), onPrimaryContainer = Color(0xFF410013),
     secondary = Color(0xFF5B4BC4), secondaryContainer = Color(0xFFE6E0FF), onSecondaryContainer = Color(0xFF1B1048),
     tertiary = Color(0xFF00867A), background = Color(0xFFFAF8FA), onBackground = Color(0xFF16161C),
@@ -35,7 +35,7 @@ val AndyLight = lightColorScheme(
 )
 
 private val base = FontFamily.SansSerif
-val AndyTypography = Typography(
+val MmTypography = Typography(
     displaySmall = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp),
     headlineLarge = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.3).sp),
     headlineMedium = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp),
@@ -51,12 +51,12 @@ val AndyTypography = Typography(
     labelSmall = TextStyle(fontFamily = base, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp),
 )
 
-val AndyShapes = Shapes(
+val MmShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
     large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp),
 )
 
 @Composable
-fun AndyTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) AndyDark else AndyLight, typography = AndyTypography, shapes = AndyShapes, content = content)
+fun MmTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (dark) MmDark else MmLight, typography = MmTypography, shapes = MmShapes, content = content)
 }

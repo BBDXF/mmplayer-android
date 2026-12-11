@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.AndyPlayer" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.MmPlayer" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#0D0D12</item>
         <item name="android:colorAccent">#FF4F6D</item>

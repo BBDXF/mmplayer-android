@@ -15,7 +15,7 @@ class QueueSnapshotTest {
         assertEquals(2, restored.repeat)
     }
     private val local = Song("local", "content://provider/file", "本地", "歌手", folderUri = "content://provider/tree", lastModified = 123)
-    private val online = Song("plugin:demo:1", "https://andy.invalid/plugin/demo/1", "在线", "歌手", isOnline = true, pluginId = "demo", sourceJson = """{"id":"1","extra":{"key":"value"}}""")
+    private val online = Song("plugin:demo:1", "https://mm.invalid/plugin/demo/1", "在线", "歌手", isOnline = true, pluginId = "demo", sourceJson = """{"id":"1","extra":{"key":"value"}}""")
     @Test fun roundTripsFullQueueAndModes() {
         val queue = QueueSnapshot(listOf(local, online), 1, 12345, true, listOf(1, 0), 2)
         assertEquals(queue, QueueSnapshot.decode(queue.encode()))

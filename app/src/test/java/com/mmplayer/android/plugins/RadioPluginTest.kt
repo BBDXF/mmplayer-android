@@ -81,7 +81,7 @@ class RadioPluginTest {
         val fixture = """
             var called=[];
             storage.get=function(key){return key==='radio.local'?[{id:'xm:9',title:'北京音乐',artist:'喜马拉雅 · 北京',album:'节目',live:true,extra:{source:'xm'}}]:null;};
-            http.get=function(url,headers){called.push(url);if(headers['User-Agent']!=='AndyPlayer/1.0')throw new Error('UA');
+            http.get=function(url,headers){called.push(url);if(headers['User-Agent']!=='MmPlayer/1.0')throw new Error('UA');
               if(url.indexOf('search.qingting.fm')>=0)return response({errcode:0,data:{data:{docs:[{id:339,title:'北京新闻',cover:'//pic.qtfm.cn/a.jpg',type:'channel_live'}],numFound:31}}});
               if(url.indexOf('de1.api.radio-browser.info')>=0)return {status:503,body:'{}'};
               if(url.indexOf('fi1.api.radio-browser.info')>=0)return response([{stationuuid:'a',name:'北京FM',state:'北京',url_resolved:'https://cdn.example/fm',codec:'AAC'},{stationuuid:'b',name:' ',url:'https://bad.example/'},{stationuuid:'c',name:'电视',url:'https://tv.example/',codec:'H264'}]);

@@ -133,7 +133,7 @@ getMediaSource(song, qualityId) // qualityId 缺省/null 表示最高可用
 
 音质 id 是字符串，label 是用户可读名称。`getQualities` 应返回当前账户/地区/歌曲真正可用的音质；不要把会员专属音质伪装成可用。请求音质不可用时由插件选择合适降级并在结果 quality 中返回实际音质。
 
-主机每个插件保存默认音质（初始「最高可用」）。设置页可从已查询列表选择或输入音质 id；在线歌曲/播放器的音质菜单可逐项选择，并可勾选「设为此插件默认音质」。当前歌曲切换时保留当前位置、播放/暂停状态、随机实际顺序和循环模式；非当前歌曲选择音质后播放。队列中的逐项选择记录在主机保留字段 `_andyQualityId`，随持久队列保存，传给插件前会移除该字段。不会在调用接口参数中篡改插件原有 extra。
+主机每个插件保存默认音质（初始「最高可用」）。设置页可从已查询列表选择或输入音质 id；在线歌曲/播放器的音质菜单可逐项选择，并可勾选「设为此插件默认音质」。当前歌曲切换时保留当前位置、播放/暂停状态、随机实际顺序和循环模式；非当前歌曲选择音质后播放。队列中的逐项选择记录在主机保留字段 `_mmQualityId`，随持久队列保存，传给插件前会移除该字段。不会在调用接口参数中篡改插件原有 extra。
 
 播放器显示 getMediaSource 返回的实际 quality.label，而不是仅显示用户请求值。每次准备/重新开始播放都会获得新地址；从已缓冲的长暂停状态恢复也会重新解析。HTTP DataSource 在主媒体 URL 返回 403/404 时按序尝试最多 8 个 backupUrls，保留 Range/偏移和本歌曲的 headers；其他网络错误按 Media3 常规错误流程处理，不无限重试。此机制针对主音频 URL/HLS 主清单，不承诺重写任意 HLS 分段路径。
 
@@ -415,7 +415,7 @@ getRecommendCategories() // ->
 - **蜻蜓**：regions 与 channel categories；省份/分类 id 都调用 `/categories/{id}/channels`，不是 GB/T 省份代码。列表分页 30、使用 Data.total，Success 必须为 ok；搜索包含 channel_live。getMediaSource 动态生成 `/live/{id}/64k.mp3`，ts 为当前 Unix 秒+3600 的小写 hex，message=`app_id=web&path=`+encodeURIComponent(path)+`&ts=`+ts，用 `Lwrpu$K5oP` 的 HMAC-MD5，主 lhttp.qtfm.cn / 备用 lhttp.qingting.fm。只保存 stationId，不永久保存签名 URL。
 - **喜马拉雅**：homepage categories、national/network/category/province，分页 30，ret=0；打包 31 省份 GB/T 2260 代码。保存返回 playUrl（不要根据 stationId 编造地址），HTTP 升级 HTTPS，依次 aac64→ts64→aac24→ts24；搜索只过滤浏览过的本地缓存。
 - **云听**：appProvince/appCategory/appBroadcast；provinceCode=0 是国家台而非所有省份。签名为排序原始 k=v 后拼接 timestamp（毫秒）及公开 key，MD5 大写；设备/platform/sign 头按研究协议。浏览列表缓存 5 分钟，getMediaSource 强制刷新省份/分类列表按 contentId 找台；刷新失败最多使用尚未过期的短缓存，中国之声/经济之声可降级官方 ngcdn 静态 HLS。不会合成播放 key/time。
-- **Radio Browser CN**：de1/fi1/nl1 镜像失败重试，UA AndyPlayer/1.0，countrycode=CN/hidebroken/clickcount 分页 30。过滤空名、空地址和明确视频 codec，使用 url_resolved/url；播放时尝试目录的 url lookup（失败保留原地址），hls 标志帮助无扩展名的 HLS。目录仍可能过时/误分类，不保证每个流可播放。
+- **Radio Browser CN**：de1/fi1/nl1 镜像失败重试，UA MmPlayer/1.0，countrycode=CN/hidebroken/clickcount 分页 30。过滤空名、空地址和明确视频 codec，使用 url_resolved/url；播放时尝试目录的 url lookup（失败保留原地址），hls 标志帮助无扩展名的 HLS。目录仍可能过时/误分类，不保证每个流可播放。
 - 搜索合并蜻蜓远端、Radio Browser name 搜索，以及已浏览的云听/喜马拉雅缓存；不会假装提供未验证的喜马拉雅远端搜索。缓存最多约 500 项，节目名来自目录快照，非持续节目轮询。
 - resolveUrl 接受 HTTP/HTTPS 流地址，返回 live 歌曲；不能刷新用户手输的未知来源签名地址，过期时需换链接。某些社区 PLS/无扩展名播放列表或备用地址跨容器可能仍失败。
 

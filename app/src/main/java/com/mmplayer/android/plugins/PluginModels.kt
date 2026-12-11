@@ -76,7 +76,7 @@ object PluginJson {
         val json = value.toString()
         // Stable identity is separate from a potentially expiring media URL.
         val id = "plugin:$pluginId:${HostUtilities.urlEncodeNoPadding(remoteId.toByteArray(Charsets.UTF_8))}"
-        return Song(id, "https://andy.invalid/plugin/$pluginId/$id", text("title"), text("artist", "未知歌手").ifBlank { "未知歌手" }, text("album"),
+        return Song(id, "https://mm.invalid/plugin/$pluginId/$id", text("title"), text("artist", "未知歌手").ifBlank { "未知歌手" }, text("album"),
             value.get("duration")?.takeUnless { it.isJsonNull }?.asLong?.coerceAtLeast(0) ?: 0,
             isOnline = true, pluginId = pluginId, sourceJson = json)
     }
@@ -146,13 +146,13 @@ object PluginJson {
         return AlbumSearchPage(items.map(::album), obj.get("hasMore")?.asBoolean ?: false)
     }
     fun albumRef(song: Song): Album? = runCatching { album(JsonParser.parseString(song.sourceJson).asJsonObject.get("albumRef")) }.getOrNull()
-    fun qualityOverride(song: Song): String? = runCatching { JsonParser.parseString(song.sourceJson).asJsonObject.get("_andyQualityId")?.asString }.getOrNull()
+    fun qualityOverride(song: Song): String? = runCatching { JsonParser.parseString(song.sourceJson).asJsonObject.get("_mmQualityId")?.asString }.getOrNull()
     fun withQuality(song: Song, id: String): Song {
         val obj = JsonParser.parseString(song.sourceJson ?: error("歌曲缺少插件来源")).asJsonObject
-        obj.addProperty("_andyQualityId", id)
+        obj.addProperty("_mmQualityId", id)
         return song.copy(sourceJson = obj.toString())
     }
-    fun pluginArgument(song: Song): com.google.gson.JsonElement = JsonParser.parseString(song.sourceJson ?: error("歌曲缺少插件来源")).asJsonObject.apply { remove("_andyQualityId") }
+    fun pluginArgument(song: Song): com.google.gson.JsonElement = JsonParser.parseString(song.sourceJson ?: error("歌曲缺少插件来源")).asJsonObject.apply { remove("_mmQualityId") }
     fun quality(value: com.google.gson.JsonElement): AudioQuality = gson.fromJson(value, AudioQuality::class.java).also {
         require(!it.id.isNullOrBlank() && !it.label.isNullOrBlank()) { "音质缺少 id/label" }
     }

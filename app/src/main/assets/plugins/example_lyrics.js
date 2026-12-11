@@ -1,6 +1,6 @@
 var plugin = {
-  id:'example.lyrics',name:'示例歌词（需自行配置 API）',version:'2.0.0',author:'AndyPlayer',type:'lyrics',
-  // 只负责搜索与按 id 取歌词；候选的评分和选择由 AndyPlayer 完成。
+  id:'example.lyrics',name:'示例歌词（需自行配置 API）',version:'2.0.0',author:'MmPlayer',type:'lyrics',
+  // 只负责搜索与按 id 取歌词；候选的评分和选择由 MmPlayer 完成。
   // 默认占位地址没有实际数据，可通过 storage.set('endpoint', 'https://你的接口') 配置；失败可在日志页查看。
   searchLyrics:function(query){
     var endpoint=storage.get('endpoint') || 'https://example.com/api/lyrics';

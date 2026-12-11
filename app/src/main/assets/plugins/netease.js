@@ -27,7 +27,7 @@ function neAccount(){
   neAccountCache={signature:signature,time:Date.now(),account:account};return account;
 }
 var plugin={
-  id:'builtin.netease',name:'网易云音乐',version:'1.1.0',author:'AndyPlayer',type:'music',searchTypes:['song','album','playlist'],
+  id:'builtin.netease',name:'网易云音乐',version:'1.1.0',author:'MmPlayer',type:'music',searchTypes:['song','album','playlist'],
   userVariables:[{key:'cookie',name:'登录 Cookie',hint:'MUSIC_U=...; __csrf=...',secret:true,multiline:true}],
   login:{type:'webview',url:'https://music.163.com/',cookieDomains:['music.163.com','y.music.163.com']},
   onConfigChanged:function(){neAccountCache=null;},

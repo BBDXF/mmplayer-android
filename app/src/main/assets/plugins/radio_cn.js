@@ -1,6 +1,6 @@
 // Domestic live FM. REST/signature protocols follow the explorer's live-verified public sources.
 function nowMs(){return Date.now();} // Overridable by offline tests.
-var RADIO_HEADERS={'User-Agent':'AndyPlayer/1.0'};
+var RADIO_HEADERS={'User-Agent':'MmPlayer/1.0'};
 var RADIO_PROVINCES=[
   ['110000','北京',3],['120000','天津',5],['130000','河北',7],['140000','山西',19],['150000','内蒙古',31],
   ['210000','辽宁',44],['220000','吉林',59],['230000','黑龙江',69],['310000','上海',83],['320000','江苏',85],
@@ -62,7 +62,7 @@ function ytSign(params,timestamp){
   return crypto.md5((raw?raw+'&':'')+'timestamp='+timestamp+'&key=f0fc4c668392f9f9a447e48584c214ee').toUpperCase();
 }
 function ytApi(path,params,catalog){
-  var timestamp=String(nowMs()),headers={'User-Agent':'AndyPlayer/1.0','Content-Type':'application/json',equipmentId:'0000',platformCode:'WEB',timestamp:timestamp,sign:ytSign(params||{},timestamp)};
+  var timestamp=String(nowMs()),headers={'User-Agent':'MmPlayer/1.0','Content-Type':'application/json',equipmentId:'0000',platformCode:'WEB',timestamp:timestamp,sign:ytSign(params||{},timestamp)};
   var value=radioGet('https://ytmsout.radio.cn'+path+(params?'?'+radioQuery(params):''),headers,catalog?2000:2500);if(value.code!==0)throw new Error('云听电台接口不可用：'+value.code);return value.data||[];
 }
 function ytUrls(item){return [item.playUrlHigh,item.playUrlLow,item.playUrlMulti,item.mp3PlayUrlHigh,item.mp3PlayUrlLow].map(radioUrl).filter(function(url,index,all){return !!url&&all.indexOf(url)===index;});}
@@ -91,7 +91,7 @@ function radioSourceUrls(urls){
   return {url:valid[0],headers:RADIO_HEADERS,backupUrls:valid.slice(1,9),mime:mime};
 }
 var plugin={
-  id:'builtin.radio.cn',name:'国内电台',version:'1.0.0',author:'AndyPlayer',type:'music',searchTypes:['song'],
+  id:'builtin.radio.cn',name:'国内电台',version:'1.0.0',author:'MmPlayer',type:'music',searchTypes:['song'],
   getRecommendCategories:function(){
     var qtGenres=radioOptional('qt.genres',function(){return qtApi('/categories',{type:'channel'},true);},QT_GENRES);
     var qtRegions=radioOptional('qt.regions',function(){return qtApi('/regions',null,true);},RADIO_PROVINCES.map(function(p){return {id:p[2],title:p[1]};}));

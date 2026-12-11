@@ -9,7 +9,7 @@ import android.os.IBinder
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
-import com.mmplayer.android.AndyApplication
+import com.mmplayer.android.MmApplication
 import com.mmplayer.android.data.Song
 import com.mmplayer.android.plugins.AudioQuality
 import com.mmplayer.android.plugins.PluginJson
@@ -49,7 +49,7 @@ object RepeatMode {
  */
 class PlayerConnection(context: Context) {
     private val appContext = context.applicationContext
-    private val container = (appContext as AndyApplication).container
+    private val container = (appContext as MmApplication).container
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Lazily created so queue restore / service wiring never needs the native libs. */

@@ -22,7 +22,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.mmplayer.android.AndyApplication
+import com.mmplayer.android.MmApplication
 import com.mmplayer.android.MainActivity
 import com.mmplayer.android.R
 import com.mmplayer.android.plugins.PluginJson
@@ -33,7 +33,7 @@ import kotlinx.coroutines.cancel
 
 /**
  * MediaSessionCompat host for [PlayerConnection]: session commands (play/pause/prev/next/
- * seek/toFront + the andy.quality/andy.next custom actions), transient audio focus with
+ * seek/toFront + the mm.quality/mm.next custom actions), transient audio focus with
  * becoming-noisy handling, a PARTIAL_WAKE_LOCK while playing and a MediaStyle notification.
  * The engine itself lives in PlayerConnection (same process, local binder).
  */
@@ -47,7 +47,7 @@ class PlaybackService : Service() {
         const val ACTION_NEXT = "com.mmplayer.android.player.PlaybackService.NEXT"
     }
 
-    private val container get() = (application as AndyApplication).container
+    private val container get() = (application as MmApplication).container
     private lateinit var session: MediaSessionCompat
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var foreground = false
@@ -173,12 +173,12 @@ class PlaybackService : Service() {
             val conn = container.player
             runCatching {
                 when (action) {
-                    "andy.quality" -> {
+                    "mm.quality" -> {
                         val song = conn.queue.value.firstOrNull { it.id == extras.getString("songId") } ?: error("没有当前歌曲")
                         require(song.pluginId != null && !PluginJson.isLive(song))
                         conn.changeQuality(song, extras.getString("qualityId") ?: "highest")
                     }
-                    "andy.next" -> {
+                    "mm.next" -> {
                         conn.enqueue(PluginJson.decodeSong(extras.getString("song") ?: error("没有歌曲")), next = true)
                     }
                 }

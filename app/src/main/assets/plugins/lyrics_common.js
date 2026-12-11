@@ -1,4 +1,4 @@
-// Shared ES5 parsing helpers injected by AndyPlayer before each plugin; no network at initialization.
+// Shared ES5 parsing helpers injected by MmPlayer before each plugin; no network at initialization.
 // Candidate matching/scoring is done by the host (LyricMatcher.kt), not here.
 var lyricTools = (function() {
   function entities(value) {

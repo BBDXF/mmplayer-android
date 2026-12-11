@@ -14,7 +14,7 @@ function qqLyric(mid){
   var response=http.get('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid='+encodeURIComponent(mid)+'&format=json&nobase64=1&g_tk=5381&inCharset=utf8&outCharset=utf-8',qqHeaders());
   if(response.status!==200)throw new Error('QQ 歌词 HTTP '+response.status);var data=qqParse(response.body);if(data.code!==0)throw new Error('QQ 歌词接口 '+data.code);return lyricTools.merge(qqLyricText(data.lyric),qqLyricText(data.trans));
 }
-var plugin={id:'builtin.lyrics.qq',name:'QQ 音乐歌词',version:'2.0.0',author:'AndyPlayer',type:'lyrics',userVariables:[{key:'cookie',name:'QQ 音乐 Cookie',hint:'粘贴浏览器 Cookie（用于 musicu 登录搜索）',secret:true,multiline:true}],onConfigChanged:function(){},
+var plugin={id:'builtin.lyrics.qq',name:'QQ 音乐歌词',version:'2.0.0',author:'MmPlayer',type:'lyrics',userVariables:[{key:'cookie',name:'QQ 音乐 Cookie',hint:'粘贴浏览器 Cookie（用于 musicu 登录搜索）',secret:true,multiline:true}],onConfigChanged:function(){},
   searchLyrics:function(query){return qqSearch(query.keyword).filter(function(c){return !!c.id;});},
   getLyricById:function(id){return qqLyric(id);}
 };

@@ -20,7 +20,7 @@ function kuwoGetLyric(id){
   }catch(error){last=String(error);console.warn('酷我歌词接口失败',last);}
   throw new Error('酷我歌词当前接口不可用：'+last);
 }
-var plugin={id:'builtin.lyrics.kuwo',name:'酷我歌词',version:'2.0.0',author:'AndyPlayer',type:'lyrics',
+var plugin={id:'builtin.lyrics.kuwo',name:'酷我歌词',version:'2.0.0',author:'MmPlayer',type:'lyrics',
   searchLyrics:function(query){return kuwoCandidates(query.keyword).filter(function(c){return !!c.id;});},
   getLyricById:function(id){return kuwoGetLyric(id);}
 };

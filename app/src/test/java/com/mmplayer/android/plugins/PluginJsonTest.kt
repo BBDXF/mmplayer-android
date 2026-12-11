@@ -52,7 +52,7 @@ class PluginJsonTest {
         val changed = PluginJson.withQuality(song, "30280")
         assertEquals("30280", PluginJson.qualityOverride(changed))
         assertEquals(song.id, changed.id)
-        assertFalse(PluginJson.pluginArgument(changed).asJsonObject.has("_andyQualityId"))
+        assertFalse(PluginJson.pluginArgument(changed).asJsonObject.has("_mmQualityId"))
         assertEquals(changed, PluginJson.decodeSong(PluginJson.songJson(changed)))
         assertTrue(runCatching { PluginJson.source("""{"url":"https://good.example/a","backupUrls":["file:///private"]}""") }.isFailure)
     }

@@ -16,7 +16,7 @@ import com.mmplayer.android.lyrics.LyricsRepository
 import com.mmplayer.android.player.PlayerConnection
 import com.mmplayer.android.player.StreamRepository
 
-class AndyApplication : Application() {
+class MmApplication : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     override fun onCreate() {
@@ -27,7 +27,7 @@ class AndyApplication : Application() {
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
-    val database = Room.databaseBuilder(appContext, MusicDatabase::class.java, "andyplayer.db").addMigrations(MIGRATION_1_2).build()
+    val database = Room.databaseBuilder(appContext, MusicDatabase::class.java, "mmplayer.db").addMigrations(MIGRATION_1_2).build()
     val dao = database.musicDao()
     val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     val plugins = PluginManager(appContext, http)

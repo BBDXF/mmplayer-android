@@ -5,7 +5,7 @@ var tracks = [
    extra:{url:'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'}}
 ];
 var plugin = {
-  id:'example.music',name:'示例音乐（公开测试媒体）',version:'1.0.0',author:'AndyPlayer',type:'music',
+  id:'example.music',name:'示例音乐（公开测试媒体）',version:'1.0.0',author:'MmPlayer',type:'music',
   recommend:function(page){console.log('推荐页',page);return {items:page===1?tracks:[],hasMore:false};},
   search:function(keyword,page){var q=keyword.toLowerCase();return {items:page===1?tracks.filter(function(s){return (s.title+' '+s.artist+' '+s.album).toLowerCase().indexOf(q)>=0;}):[],hasMore:false};},
   getMediaSource:function(song){return {url:song.extra.url,headers:{}};}

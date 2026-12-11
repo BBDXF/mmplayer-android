@@ -48,5 +48,5 @@ class KeystoreSecretStore(context: Context) : SecretStore {
         check(prefs.edit().putString(pluginId, gson.toJson(envelope)).commit()) { "无法保存加密配置" }
     }
     override fun clear(pluginId: String) { check(prefs.edit().remove(pluginId).commit()) { "无法清除配置" } }
-    companion object { private const val ALIAS = "andyplayer.plugin.auth.v1" }
+    companion object { private const val ALIAS = "mmplayer.plugin.auth.v1" }
 }

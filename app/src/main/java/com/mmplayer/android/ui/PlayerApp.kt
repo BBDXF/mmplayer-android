@@ -341,7 +341,7 @@ internal fun SongActions(vm: AppViewModel, song: Song, playlistId: Long?, dismis
     }, confirmButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }
 
-private const val PROJECT_URL = "https://github.com/BBDXF/andyplayer"
+private const val PROJECT_URL = "https://github.com/BBDXF/mmplayer-android"
 
 @Composable
 private fun SettingsScreen(vm: AppViewModel, openPlugin: (String) -> Unit) {
