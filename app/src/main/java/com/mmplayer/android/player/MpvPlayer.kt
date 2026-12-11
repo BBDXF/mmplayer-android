@@ -43,15 +43,24 @@ class MpvPlayer(
         private const val OBS_PAUSE = 3L
         private const val OBS_IDLE_ACTIVE = 4L
 
-        /** Network tuning ported from desktop mmplayer app/player.ts:43-54. */
-        private val NETWORK_TUNING = listOf(
-            "cache" to "yes",
-            "demuxer-max-bytes" to "32MiB",
-            "demuxer-readahead-secs" to "30",
-            "cache-secs" to "60",
-            "network-timeout" to "20",
-            "stream-lavf-o" to "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=10",
+        /**
+         * Network tuning ported from desktop mmplayer app/player.ts:43-54. These names are
+         * mpv OPTIONS, not properties: they must be set before mpv_initialize (nativeCreate
+         * applies each "name=value" via mpv_set_option_string); after init they only exist
+         * as options, so set-property fails silently (mp_property_do rejects options).
+         */
+        internal val NETWORK_TUNING: List<String> = listOf(
+            "cache=yes",
+            "demuxer-max-bytes=32MiB",
+            "demuxer-readahead-secs=30",
+            "cache-secs=60",
+            "network-timeout=20",
+            "stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=10",
         )
+
+        /** Create-time option list: vid=no first, then tuning, then caller extras (mpv last-wins). */
+        internal fun createOptionList(tuning: List<String>, extra: Array<String>): List<String> =
+            listOf("vid=no") + tuning + extra
     }
 
     private val pumpThread = HandlerThread("mpv-pump").apply { start() }
@@ -103,12 +112,9 @@ class MpvPlayer(
     init {
         val abi = runCatching { MpvNative.nativeAbiVersion() }.getOrNull()
         if (abi != null && abi != 1) Log.w(TAG, "bridge ABI $abi != 1")
-        val created = MpvNative.nativeCreate(arrayOf("vid=no") + createOptions)
+        val created = MpvNative.nativeCreate(createOptionList(NETWORK_TUNING, createOptions).toTypedArray())
         if (created == 0L) error("mpv create failed: " + MpvNative.nativeErrorString(created))
         handle = created
-        for ((name, value) in NETWORK_TUNING) {
-            if (MpvNative.nativeSetPropertyString(created, name, value) != 0) Log.d(TAG, "tuning: unsupported option $name")
-        }
         MpvNative.nativeObserveProperty(created, "time-pos", OBS_TIME_POS)
         MpvNative.nativeObserveProperty(created, "duration", OBS_DURATION)
         MpvNative.nativeObserveProperty(created, "pause", OBS_PAUSE)
