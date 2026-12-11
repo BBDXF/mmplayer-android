@@ -121,3 +121,31 @@ music profile 只有 audiotrack AO、无视频后端；建议 `vid=no` 保险，
 - **lane A**：`app/src/main/cpp/**`（bridge.c 及拆分、CMakeLists 可微调但库名 `mmplayer_mpv` 与链接集不变）。
 - **lane B**：`app/src/main/java/**`、AndroidManifest.xml、gradle 依赖（去 media3、加 androidx.media）、assets（P1 换插件）。
 - 验证：lane A → `./gradlew :app:externalNativeBuildDebug` 四 ABI 全过；lane B → `./gradlew :app:assembleDebug` + `:app:testDebugUnitTest`；合并后真机门 = 本地 mp3 播放/息屏/通知/耳机键/AudioFocus。
+
+## 整合注记（P0 合并对账，lane A + lane B 实读代码后补）
+
+以下是对账期确认的语义细节，两条 lane 的代码都已按此实现；改桥或改 Kotlin 时以本节为准。
+
+- **`nativeCommand` 的空结果**：成功但无结果节点（loadfile/stop/seek/change-list 等，
+  `MPV_FORMAT_NONE`）返回 JSON 字符串 `"null"`；**返回 Kotlin null 一律是命令失败**
+  （细节见 `nativeErrorString`）。Kotlin 侧判失败只认 `== null`。
+- **ABI 断言**：`MpvNative` 的 init 里 `require(nativeAbiVersion() == 1)`；加载顺序
+  必须是 `libmpv.so` → `libmmplayer_mpv.so`。
+- **wakeup**：C 侧缓存 `MpvNative.onMpvWakeup()` 的 static 引用（`@JvmStatic`，缺了
+  FindClass/GetStaticMethodID 会失败），`MpvPlayer` 通过 `wakeupHook` 注入 pump 投递；
+  回调可能跑在任意线程。
+- **end-file reason**（`MpvEndFileReason`，data1 原样透传）：EOF=0、STOP=2、QUIT=3、
+  ERROR=4、REDIRECT=5。预编译 libmpv 的 playback-restart 恒为 reason 0（data=NULL）。
+- **log 文本**：mpv 的 log text 带尾随 `\n`，Kotlin 侧 `trimEnd()`（MpvPlayer 已做）。
+- **`nativeGetPropertyString`**：属性值为 NONE（如加载前的 duration）→ 字符串 `"null"`；
+  属性不可用/出错 → Kotlin null。消费方先判 `isJsonNull`。
+- **浮点编码**：整数值 double 一律带 `.0`（防 Gson 读成 long）；非有限 → JSON null；
+  精度 `%.17g` round-trip。
+- **`nativeErrorString`**：永不返回 null（最差是 `"invalid handle N"`）。
+- **loadfile 参数模式**（与桌面 player.ts:144 一致）：无选项 `["loadfile", url]`；
+  带选项 `["loadfile", url, "replace", "-1", opts.joinToString(",")]`，opts 含
+  `start=<秒>`、`user-agent=%N%<值>`、`referrer=%N%<值>`（`%N%` 为 UTF-8 字节长度）；
+  其余 header 走 `http-header-fields` change-list（每次 load 前 `clr`）。
+- **本地播放**：mpv loadfile 不认 `content://`（ExoPlayer 时代有 ContentDataSource）。
+  Kotlin 侧 `PlayerConnection.resolveLocalPath` 负责解析：MediaStore DATA 列 →
+  externalstorage 文档 ID（`primary:`/`XXXX-XXXX:` → `/storage/...`）→ 失败即报错不重试。

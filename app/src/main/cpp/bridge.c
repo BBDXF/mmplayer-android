@@ -361,11 +361,9 @@ Java_com_mmplayer_android_player_MpvNative_nativeCommand(JNIEnv *env, jclass cls
         bridge_cache_error(idx, handle, mpv_error_string(err));
         return NULL;
     }
-    // No result (most commands) -> null; otherwise encode the result node.
-    if (result.format == MPV_FORMAT_NONE) {
-        mpv_free_node_contents(&result);
-        return NULL;
-    }
+    // Encode the result node. Commands without a result (loadfile/stop/seek —
+    // NONE) encode as "null", so Kotlin can tell "success, no result" (non-null
+    // "null") from "command failed" (null); see docs/JNI_CONTRACT.md.
     char *json = mpv_node_to_json_alloc(&result);
     mpv_free_node_contents(&result);
     if (!json) return NULL;

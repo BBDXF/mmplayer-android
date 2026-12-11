@@ -4,7 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.net.Uri
 import android.os.IBinder
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import com.mmplayer.android.AndyApplication
 import com.mmplayer.android.data.Song
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Repeat modes. Int values match the old media3 Player.REPEAT_MODE_* constants so the
@@ -199,10 +203,10 @@ class PlayerConnection(context: Context) {
      * getMediaSource at play time (never stored), headers split into UA/referer options +
      * http-header-fields, backupUrls fallback, one retry.
      */
-    private fun playSong(index: Int, startMs: Long = 0) {
+    private fun playSong(index: Int, startMs: Long = 0, resetRetry: Boolean = true) {
         if (index !in songs.indices) return
         val gen = ++playGen
-        retryUsed = false
+        if (resetRetry) retryUsed = false
         cur = index
         startAtMs = 0
         val song = songs[index]
@@ -211,14 +215,46 @@ class PlayerConnection(context: Context) {
         _preview.value = false
         updateQueueFlows()
         if (song.pluginId == null) {
-            engine.load(song.uri, startMs)
-            engine.play()
+            // Local file: content:// documents need a real path — mpv's loadfile has no
+            // content:// support (ExoPlayer's ContentDataSource used to provide it).
+            // Load failure is deterministic, so no retry here; mid-playback errors still
+            // arrive as EndFile(ERROR) → onPlayError.
+            val path = resolveLocalPath(song.uri)
+            if (path != null && engine.load(path, startMs)) engine.play()
+            else {
+                _error.value = "无法播放 ${song.title}：" + (if (path == null) "本地路径无法解析" else "loadfile 失败")
+                sync()
+            }
         } else {
             engine.command("stop")
             resolveAndLoad(song, if (PluginJson.isLive(song)) 0L else startMs, gen)
         }
         persist()
         sync()
+    }
+
+    /**
+     * Local song URI → real filesystem path. Two resolutions for content://: the MediaStore
+     * DATA column (works for media:// and externalstorage documents alike), then externalstorage
+     * tree document IDs ("primary:" / "XXXX-XXXX:" volume prefixes). file:// and bare paths
+     * pass through unchanged.
+     */
+    private fun resolveLocalPath(uri: String): String? {
+        if (uri.startsWith("file://")) return Uri.parse(uri).path
+        if (!uri.startsWith("content://")) return uri
+        val parsed = Uri.parse(uri)
+        val data = runCatching {
+            appContext.contentResolver.query(parsed, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+            }
+        }.getOrNull()
+        if (data != null && File(data).isFile) return data
+        val docId = runCatching { DocumentsContract.getDocumentId(parsed) }.getOrNull() ?: return null
+        val sep = docId.indexOf(':')
+        if (sep <= 0) return null
+        val volume = docId.substring(0, sep)
+        val base = if (volume.equals("primary", ignoreCase = true)) "/storage/emulated/0" else "/storage/$volume"
+        return File(base, docId.substring(sep + 1)).takeIf { it.isFile }?.absolutePath
     }
 
     private fun resolveAndLoad(song: Song, startMs: Long, gen: Int) {
@@ -300,7 +336,7 @@ class PlayerConnection(context: Context) {
         val song = currentSong() ?: return
         if (!retryUsed) {
             retryUsed = true
-            playSong(cur, _position.value) // single retry from the current position
+            playSong(cur, _position.value, resetRetry = false) // single retry from the current position
             return
         }
         _error.value = "无法播放 ${song.title}：${msg ?: "error"}"

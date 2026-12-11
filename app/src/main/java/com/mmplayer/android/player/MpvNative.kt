@@ -11,6 +11,8 @@ object MpvNative {
     init {
         System.loadLibrary("mpv")
         System.loadLibrary("mmplayer_mpv")
+        val abi = nativeAbiVersion()
+        require(abi == 1) { "mmplayer_mpv bridge ABI $abi, expected 1" }
     }
 
     /** Bridge ABI version, currently 1. */
