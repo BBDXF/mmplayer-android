@@ -222,7 +222,8 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
 
     fun pluginName(id: String): String = _plugins.value.find { it.metadata.id == id }?.metadata?.name ?: id
     fun supports(id: String?, method: String) = _plugins.value.find { it.metadata.id == id }?.metadata?.capabilities?.contains(method) == true
-    suspend fun recommend(id: String, page: Int, category: String? = null) = PluginJson.page(id, invoke(id, "recommend", listOf(page, category)))
+    /** Plugins without `recommend` (e.g. mm.audius) degrade to an empty page instead of a `undefined.apply` TypeError toast. */
+    suspend fun recommend(id: String, page: Int, category: String? = null) = PluginJson.page(id, if (supports(id, "recommend")) invoke(id, "recommend", listOf(page, category)) else """{"items":[],"hasMore":false}""")
     suspend fun search(id: String, keyword: String, page: Int) = PluginJson.page(id, invoke(id, "search", listOf(keyword, page, "song")))
     suspend fun searchAlbums(id: String, keyword: String, page: Int, type: String = "album") = PluginJson.albumSearch(invoke(id, "search", listOf(keyword, page, type)))
     fun orderedLyrics(enabledOnly: Boolean = true): List<InstalledPlugin> = _plugins.value.filter { it.metadata.type == "lyrics" && (!enabledOnly || it.enabled) }
@@ -270,6 +271,8 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
     /** Lyrics from the song's own music plugin (by its remote id), e.g. NetEase. */
     suspend fun sourceLyric(song: Song): String? {
         val id = song.pluginId ?: return null
+        // Defense in depth: LyricsRepository.loadOnline already gates on supports("getLyric"), but the wrapper is the choke point.
+        if (!supports(id, "getLyric")) return null
         require(_plugins.value.any { it.metadata.id == id && it.metadata.type == "music" }) { "不是音乐来源插件：$id" }
         val argument = PluginJson.pluginArgument(song).asJsonObject.apply { addProperty("durationMs", song.durationMs) }
         val result = JsonParser.parseString(invoke(id, "getLyric", listOf(argument), quiet = true))
