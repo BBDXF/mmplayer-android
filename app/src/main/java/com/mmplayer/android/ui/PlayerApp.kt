@@ -46,6 +46,8 @@ import com.mmplayer.android.data.Song
 import com.mmplayer.android.search.FuzzyMatch
 import kotlinx.coroutines.flow.flowOf
 import com.mmplayer.android.plugins.PluginJson
+import com.mmplayer.android.player.SongArt
+import com.mmplayer.android.player.rememberSongCover
 import com.google.gson.JsonParser
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -288,10 +290,11 @@ internal fun SongRow(song: Song, click: () -> Unit, longClick: () -> Unit, hit: 
     val isCurrent = now.songId == song.id
     val live = PluginJson.isLive(song)
     val scheme = MaterialTheme.colorScheme
+    val cover = rememberSongCover(song)
     Row(Modifier.tvFocus(RoundedCornerShape(12.dp), 1.02f).fillMaxWidth().background(if (isCurrent) scheme.primary.copy(alpha = 0.08f) else Color.Transparent).combinedClickable(onClick = click, onLongClick = longClick).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
-            Artwork(if (song.isOnline) PluginJson.artwork(song) else null, "歌曲封面", Modifier.fillMaxSize(), seed = song.album.ifBlank { song.title })
+            SongArt(song, cover, Modifier.fillMaxSize())
             if (isCurrent) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) { EqualizerBars(now.playing, color = Color.White) }
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

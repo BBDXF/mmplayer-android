@@ -15,7 +15,7 @@ import java.util.Collections
  */
 object SongCoverCache {
     private const val MAX_ENTRIES = 8
-    private const val MAX_SIDE = 512
+    const val MAX_SIDE = 512
 
     private val cache: MutableMap<String, Bitmap> = Collections.synchronizedMap(
         object : LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
@@ -26,7 +26,7 @@ object SongCoverCache {
     fun get(songId: String): Bitmap? = cache[songId]
 
     /** Embedded art for [uri] (cached after the first decode); null when the song has none. */
-    fun loadEmbedded(context: Context, songId: String, uri: String): Bitmap? {
+    fun loadEmbedded(context: Context, songId: String, uri: String, maxSide: Int = MAX_SIDE): Bitmap? {
         cache[songId]?.let { return it }
         val bytes = runCatching {
             val retriever = MediaMetadataRetriever()
@@ -37,14 +37,17 @@ object SongCoverCache {
                 retriever.release()
             }
         }.getOrNull() ?: return null
-        val bitmap = runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_SIDE) sample *= 2
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-        }.getOrNull() ?: return null
+        val bitmap = decodeDownsampled(bytes, maxSide) ?: return null
         cache[songId] = bitmap
         return bitmap
     }
+
+    /** Shared downsampled decode (power-of-two sampling to [maxSide]); used by embedded art and [CoverFinder]. */
+    fun decodeDownsampled(bytes: ByteArray, maxSide: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }.getOrNull()
 }
