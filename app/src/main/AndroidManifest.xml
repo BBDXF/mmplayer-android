@@ -16,14 +16,17 @@
         android:banner="@drawable/banner" android:theme="@style/Theme.MmPlayer"
         android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="unspecified" android:resizeableActivity="true"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|keyboard|navigation|uiMode|layoutDirection">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|keyboard|navigation|uiMode|layoutDirection|locale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".player.PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
+        <!-- exported=false: only same-app PendingIntents (notification actions) and the local
+             PlayerConnection binder reach it; system media-key broadcasts arrive via the
+             context-registered receiver, not via service export. -->
+        <service android:name=".player.PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback">
         </service>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="dataSync" android:exported="false" />
     </application>

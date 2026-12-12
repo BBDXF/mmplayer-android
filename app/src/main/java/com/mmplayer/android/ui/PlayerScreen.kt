@@ -155,6 +155,9 @@ private fun FullPlayerContent(vm: AppViewModel, back: () -> Unit) {
     val cover = rememberSongCover(song)
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(song != null) { if (song != null) runCatching { playFocus.requestFocus() } }
+    // @Suppress: lint's ProduceStateDoesNotAssignValue false positive — `value` is assigned
+    // unconditionally on the producer's first statement (see SongCover.rememberSongCover).
+    @Suppress("ProduceStateDoesNotAssignValue")
     val lyrics by produceState<List<LrcLine>>(emptyList(), song?.id, lyricsVersion) {
         value = emptyList()
         lyricSearching = true

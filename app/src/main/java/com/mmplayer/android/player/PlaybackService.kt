@@ -21,8 +21,10 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.mmplayer.android.MmApplication
 import com.mmplayer.android.MainActivity
 import com.mmplayer.android.R
@@ -116,6 +118,23 @@ class PlaybackService : Service() {
         }
     }
 
+    // Broadcast-style media keys: modern stacks route KEYCODE_MEDIA_* through the active
+    // MediaSession, but some car head units / BT stacks instead fire ACTION_MEDIA_BUTTON.
+    // Maps to the same player actions the session callback uses (ACTION_DOWN only, so a
+    // down/up pair toggles once).
+    private val mediaButtonBroadcast = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val event = intent?.let { IntentCompat.getParcelableExtra(it, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) } ?: return
+            if (event.action != KeyEvent.ACTION_DOWN) return
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> container.player.togglePlay()
+                KeyEvent.KEYCODE_MEDIA_NEXT -> container.player.next()
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> container.player.previous()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val toFront = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
@@ -126,6 +145,8 @@ class PlaybackService : Service() {
         }
         createNotificationChannel()
         ContextCompat.registerReceiver(this, noisyBroadcast, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, mediaButtonBroadcast, IntentFilter(Intent.ACTION_MEDIA_BUTTON),
             ContextCompat.RECEIVER_NOT_EXPORTED)
         container.player // PlayerConnection restores the queue and binds back to us
     }
@@ -243,7 +264,7 @@ class PlaybackService : Service() {
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setColorized(true)
             .setStyle(style)
@@ -322,6 +343,7 @@ class PlaybackService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         runCatching { unregisterReceiver(noisyBroadcast) }
+        runCatching { unregisterReceiver(mediaButtonBroadcast) }
         session.release()
         foreground = false
         super.onDestroy()

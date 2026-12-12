@@ -27,6 +27,9 @@ import kotlinx.coroutines.withContext
 @Composable
 fun rememberSongCover(song: Song?): Bitmap? {
     val context = LocalContext.current
+    // @Suppress: lint's ProduceStateDoesNotAssignValue is a false positive here — the
+    // producer assigns `value` unconditionally on its first statement (same in PlayerScreen).
+    @Suppress("ProduceStateDoesNotAssignValue")
     val bitmap by produceState<Bitmap?>(null, song?.uri) {
         value = null
         if (song != null && !song.isOnline) value = withContext(Dispatchers.IO) {
