@@ -30,7 +30,7 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 | repo / 包名 | `mmplayer-android` / `com.mmplayer.android`（新包名，可与 andyplayer 并存） |
 | 引擎路线 | **MediaSessionCompat 手工**（mpv-android 路线），丢弃 media3 依赖 |
 | QuickJS | HarlonWang AAR `wang.harlon.quickjs:wrapper-android:3.2.3`（四 ABI 现成） |
-| libmpv | libmmpv v0.1.0 发布 tarball，`jniLibs/<abi>/libmpv.so`，SONAME=libmpv.so |
+| libmpv | libmmpv v0.1.2 发布 tarball（v0.1.2 起 tls-ca-file 与系统 CA merge），`jniLibs/<abi>/libmpv.so`，SONAME=libmpv.so |
 | NDK | 28.0.13004108（r28）+ SDK cmake 3.22.1 |
 | minSdk | 23（Android 6 车机下探，探针实证：依赖 ≤21、libmpv 符号全在 API-23 stub、lint 零 NewApi；23-24 缺 ISRG X1 由 X1Trust/MpvTlsCa 补齐） |
 | ABI | arm64-v8a / armeabi-v7a / x86_64 / x86 四分 |
