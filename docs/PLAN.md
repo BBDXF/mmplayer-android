@@ -32,7 +32,7 @@ Room（库/歌单/队列快照）+ SAF 媒体库 + WorkManager 下载
 | QuickJS | HarlonWang AAR `wang.harlon.quickjs:wrapper-android:3.2.3`（四 ABI 现成） |
 | libmpv | libmmpv v0.1.0 发布 tarball，`jniLibs/<abi>/libmpv.so`，SONAME=libmpv.so |
 | NDK | 28.0.13004108（r28）+ SDK cmake 3.22.1 |
-| minSdk | 24（libmmpv 按 API 24 编；andyplayer 原 23） |
+| minSdk | 23（Android 6 车机下探，探针实证：依赖 ≤21、libmpv 符号全在 API-23 stub、lint 零 NewApi；23-24 缺 ISRG X1 由 X1Trust/MpvTlsCa 补齐） |
 | ABI | arm64-v8a / armeabi-v7a / x86_64 / x86 四分 |
 | 基座 | andyplayer v0.4.1 squashed 拷贝（无历史），README credit |
 | 插件分发 | 不随包；URL 安装（源 = 桌面 dev-plugin 分支，blob→raw 改写） |
