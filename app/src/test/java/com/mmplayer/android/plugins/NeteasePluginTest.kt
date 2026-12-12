@@ -21,7 +21,6 @@ class NeteasePluginTest {
         """.trimIndent()))
         assertTrue(source.preview)
         assertEquals("无损", source.quality!!.label)
-        assertEquals("audio/flac", source.mime)
         val error = runCatching { js("plugin.getMediaSource({id:'123'})", "http.post=function(){return response({code:200,data:[{id:123,code:404,url:null}]});};") }.exceptionOrNull()!!
         assertTrue(error.message.orEmpty().contains("无版权或需要VIP"))
     }

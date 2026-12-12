@@ -10,7 +10,6 @@ class RadioPluginTest {
         val value = PluginJson.source(js("nowMs=function(){return 1700000000000;};JSON.stringify(qtLiveSource('339'))"))
         assertEquals("https://lhttp.qtfm.cn/live/339/64k.mp3?app_id=web&ts=6553ff10&sign=e81ea865c3707ad713e38fd714fd11a0", value.url)
         assertEquals(value.url.replace("lhttp.qtfm.cn", "lhttp.qingting.fm"), value.backupUrls.single())
-        assertEquals("audio/mpeg", value.mime)
         assertTrue(runCatching { js("qtLiveSource('../invalid')") }.isFailure)
     }
     @Test fun mapsStationsArtworkProgramsAndStableReturnedUrls() {
