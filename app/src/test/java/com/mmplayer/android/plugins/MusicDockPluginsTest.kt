@@ -121,6 +121,26 @@ class MusicDockPluginsTest {
         assertEquals("赵本山", page.items[0].artist)
     }
 
+    // ---------- qqmusic: recommendation (rank categories + rank songs) ----------
+    @Test fun qqmusicRecommendationBuildsCategoriesAndRankSongs() {
+        val cats = PluginJson.categories(js("qqmusic.js", "JSON.stringify(plugin.getRecommendCategories())", """
+            http.post=function(url,body){var enc=encodeURIComponent(JSON.stringify(body));if(enc.indexOf('musicToplist.ToplistInfoServer')<0)throw new Error('bad module');return {status:200,headers:{},body:'{"code":0,"req_0":{"code":0,"data":{"group":[{"groupId":0,"groupName":"巅峰榜","toplist":[{"topId":62,"title":"飙升榜"},{"topId":26,"title":"热歌榜"}]}]}}}'};};
+            http.get=function(url){if(url.indexOf('pf_song_detail_svr')<0)throw new Error('bad url '+url);return {status:200,headers:{},body:'{"code":0,"req_0":{"code":0,"data":{"track_info":{"mid":"000yg6pd41Ysc5","name":"一眼万年","singer":[{"name":"林俊杰"}],"album":{"mid":"000TuW8h0AH2n4","name":"一眼万年"},"interval":240,"file":{"media_mid":"002Leq512vuozp"}}}}}'};};
+        """.trimIndent()))
+        assertEquals("巅峰榜", cats[0].name)
+        assertEquals(2, cats[0].children.size)
+        assertEquals("62", cats[0].children[0].id)
+        assertEquals("飙升榜", cats[0].children[0].name)
+
+        val page = PluginJson.page("mm.qqmusic", js("qqmusic.js", "JSON.stringify(plugin.recommend(1,'62'))", """
+            http.get=function(url){if(url.indexOf('ToplistInfoServer')>=0)return {status:200,headers:{},body:'{"code":0,"detail":{"code":0,"data":{"data":{"totalNum":100,"song":[{"songId":764256}]}}}}'};if(url.indexOf('pf_song_detail_svr')>=0)return {status:200,headers:{},body:'{"code":0,"req_0":{"code":0,"data":{"track_info":{"mid":"000yg6pd41Ysc5","name":"一眼万年","singer":[{"name":"林俊杰"}],"album":{"mid":"000TuW8h0AH2n4","name":"一眼万年"},"interval":240,"file":{"media_mid":"002Leq512vuozp"}}}}}'};throw new Error('bad url '+url);};
+            http.post=function(url){throw new Error('no post expected');};
+        """.trimIndent()))
+        assertEquals(1, page.items.size)
+        assertEquals("一眼万年", page.items[0].title)
+        assertEquals("林俊杰", page.items[0].artist)
+    }
+
     // ---------- All new plugins expose valid metadata ----------
     @Test fun allMusicDockPluginsHaveValidMetadata() {
         val assets = listOf("ccmixter.js", "wikimedia.js", "jamendo.js", "fma.js", "internetarchive.js", "5sing.js", "netease-ex.js")
