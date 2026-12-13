@@ -5,9 +5,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NeteasePluginTest {
-    private fun js(code: String, fixture: String = "") = PluginScriptHarness.evaluate("netease.js", code, fixture)
+    private fun js(code: String, fixture: String = "") = PluginScriptHarness.evaluate("music-netease.js", code, fixture)
     @Test fun mapsCurrentAndLegacySongFields() {
-        val song = PluginJson.song("builtin.netease", JsonParser.parseString(js("JSON.stringify(neSong({id:123,name:'歌曲',ar:[{name:'甲'},{name:'乙'}],al:{id:4,name:'专辑',picUrl:'https://cover.example/a.jpg'},dt:123456,fee:8}))")).asJsonObject)
+        val song = PluginJson.song("builtin.music.netease", JsonParser.parseString(js("JSON.stringify(neSong({id:123,name:'歌曲',ar:[{name:'甲'},{name:'乙'}],al:{id:4,name:'专辑',picUrl:'https://cover.example/a.jpg'},dt:123456,fee:8}))")).asJsonObject)
         assertEquals("甲/乙", song.artist)
         assertEquals(123456L, song.durationMs)
         assertEquals("album:4", PluginJson.albumRef(song)!!.id)

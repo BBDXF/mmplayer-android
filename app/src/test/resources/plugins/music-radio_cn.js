@@ -91,7 +91,7 @@ function radioSourceUrls(urls){
   return {url:valid[0],headers:RADIO_HEADERS,backupUrls:valid.slice(1,9),mime:mime};
 }
 var plugin={
-  id:'builtin.radio.cn',name:'国内电台',version:'1.0.0',author:'MmPlayer',type:'music',searchTypes:['song'],
+  id:'builtin.music.radio.cn',name:'国内电台',version:'1.0.0',author:'MmPlayer',type:'music',searchTypes:['song'],
   getRecommendCategories:function(){
     var qtGenres=radioOptional('qt.genres',function(){return qtApi('/categories',{type:'channel'},true);},QT_GENRES);
     var qtRegions=radioOptional('qt.regions',function(){return qtApi('/regions',null,true);},RADIO_PROVINCES.map(function(p){return {id:p[2],title:p[1]};}));

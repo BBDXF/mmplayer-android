@@ -58,7 +58,7 @@ function neAccount(){
   neAccountCache={signature:signature,time:Date.now(),account:account};return account;
 }
 var plugin={
-  id:'mm.netease-ex',name:'网易云音乐 (无损镜像)',version:'1.0.0',author:'andyplayer',description:'网易云 EX 版：在官方网易云源（mm.netease）基础上，无损/极高优先尝试 GD 音乐台公开镜像拿匿名 FLAC，失败自动回落到官方播放接口（登录后可达会员音质）。搜索/推荐/歌单/专辑/歌词与官方源一致。怪癖：镜像为第三方公开服务，可能限流或失效，此时静默回落到官方路径。',type:'music',searchTypes:['song','album','playlist'],
+  id:'mm.music.netease-ex',name:'网易云音乐 (无损镜像)',version:'1.0.0',author:'andyplayer',description:'网易云 EX 版：在官方网易云源（mm.music.netease）基础上，无损/极高优先尝试 GD 音乐台公开镜像拿匿名 FLAC，失败自动回落到官方播放接口（登录后可达会员音质）。搜索/推荐/歌单/专辑/歌词与官方源一致。怪癖：镜像为第三方公开服务，可能限流或失效，此时静默回落到官方路径。',type:'music',searchTypes:['song','album','playlist'],
   userVariables:[{key:'cookie',name:'登录 Cookie',hint:'MUSIC_U=...; __csrf=...',secret:true,multiline:true}],
   login:{type:'webview',url:'https://music.163.com/',cookieDomains:['music.163.com','y.music.163.com']},
   onConfigChanged:function(){neAccountCache=null;},

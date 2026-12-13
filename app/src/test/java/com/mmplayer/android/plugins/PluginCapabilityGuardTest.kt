@@ -5,14 +5,14 @@ import org.junit.Test
 
 /**
  * Pins the detection contract PluginManager's capability guards rely on, using the real
- * mm.audius fixture (a music plugin without `recommend`): the metadata probe must classify
+ * mm.music.audius fixture (a music plugin without `recommend`): the metadata probe must classify
  * search/getMediaSource as present and recommend as missing, and the guard's neutral page
  * value must round-trip through PluginJson.page as an empty page.
  */
 class PluginCapabilityGuardTest {
     /** Same probe shape as PluginManager's METADATA_SCRIPT: a typeof check per optional method. */
     private fun metadataFromFixture(): PluginMetadata {
-        val probe = PluginScriptHarness.evaluate("audius.js", """
+        val probe = PluginScriptHarness.evaluate("music-audius.js", """
             JSON.stringify({id:plugin.id,name:plugin.name,version:plugin.version,type:plugin.type,
               searchTypes:plugin.searchTypes,userVariables:plugin.userVariables,
               search:typeof plugin.search==='function',getMediaSource:typeof plugin.getMediaSource==='function',
@@ -37,7 +37,7 @@ class PluginCapabilityGuardTest {
 
     @Test fun neutralEmptyPageRoundTripsThroughPluginJsonPage() {
         // The exact neutral value PluginManager.recommend yields when supports(id, "recommend") is false.
-        val page = PluginJson.page("mm.audius", """{"items":[],"hasMore":false}""")
+        val page = PluginJson.page("mm.music.audius", """{"items":[],"hasMore":false}""")
         assertEquals(PluginPage(emptyList(), false), page)
     }
 }

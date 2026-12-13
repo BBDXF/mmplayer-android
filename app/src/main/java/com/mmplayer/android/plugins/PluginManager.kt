@@ -222,7 +222,7 @@ class PluginManager(private val context: Context, val httpClient: OkHttpClient, 
 
     fun pluginName(id: String): String = _plugins.value.find { it.metadata.id == id }?.metadata?.name ?: id
     fun supports(id: String?, method: String) = _plugins.value.find { it.metadata.id == id }?.metadata?.capabilities?.contains(method) == true
-    /** Plugins without `recommend` (e.g. mm.audius) degrade to an empty page instead of a `undefined.apply` TypeError toast. */
+    /** Plugins without `recommend` (e.g. mm.music.audius) degrade to an empty page instead of a `undefined.apply` TypeError toast. */
     suspend fun recommend(id: String, page: Int, category: String? = null) = PluginJson.page(id, if (supports(id, "recommend")) invoke(id, "recommend", listOf(page, category)) else """{"items":[],"hasMore":false}""")
     suspend fun search(id: String, keyword: String, page: Int) = PluginJson.page(id, invoke(id, "search", listOf(keyword, page, "song")))
     suspend fun searchAlbums(id: String, keyword: String, page: Int, type: String = "album") = PluginJson.albumSearch(invoke(id, "search", listOf(keyword, page, type)))

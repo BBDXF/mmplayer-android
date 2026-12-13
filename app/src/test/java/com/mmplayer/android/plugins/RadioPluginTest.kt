@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RadioPluginTest {
-    private fun js(code: String, fixture: String = "") = PluginScriptHarness.evaluate("radio_cn.js", code, fixture)
+    private fun js(code: String, fixture: String = "") = PluginScriptHarness.evaluate("music-radio_cn.js", code, fixture)
     @Test fun qingtingFixedTimeExactHmacUrlAndBackup() {
         val value = PluginJson.source(js("nowMs=function(){return 1700000000000;};JSON.stringify(qtLiveSource('339'))"))
         assertEquals("https://lhttp.qtfm.cn/live/339/64k.mp3?app_id=web&ts=6553ff10&sign=e81ea865c3707ad713e38fd714fd11a0", value.url)
@@ -13,7 +13,7 @@ class RadioPluginTest {
         assertTrue(runCatching { js("qtLiveSource('../invalid')") }.isFailure)
     }
     @Test fun mapsStationsArtworkProgramsAndStableReturnedUrls() {
-        val qt = PluginJson.song("builtin.radio.cn", JsonParser.parseString(js("JSON.stringify(qtMap({content_id:339,title:'北京新闻广播',cover:'//pic.qtfm.cn/a.jpg',region:{title:'北京'},nowplaying:{title:'夜间新闻'}}))")).asJsonObject)
+        val qt = PluginJson.song("builtin.music.radio.cn", JsonParser.parseString(js("JSON.stringify(qtMap({content_id:339,title:'北京新闻广播',cover:'//pic.qtfm.cn/a.jpg',region:{title:'北京'},nowplaying:{title:'夜间新闻'}}))")).asJsonObject)
         assertTrue(PluginJson.isLive(qt))
         assertEquals("蜻蜓 · 北京", qt.artist)
         assertEquals("夜间新闻", qt.album)
