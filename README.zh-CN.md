@@ -55,7 +55,10 @@ versionName 由 git 派生（`git describe --tags`，无 tag 时 `0.0.0-dev`）�
 更新，可禁用不可删除。`mm.*` 音乐源**不随包**——从 URL 安装：设置 → 网络 → 安装插件，
 粘贴 JS 地址；`github.com/<owner>/<repo>/blob/<ref>/<path>` 自动改写为
 `raw.githubusercontent.com`，raw 直链原样通过。仅 HTTP(S)，30 秒超时，≤ 1 MB。参考源为
-桌面 mmplayer 的 **dev-plugin** 分支（`plugins/<name>.js`）。设置 → 插件 还提供 SAF
+桌面 mmplayer 的 **dev-plugin** 分支（`plugins/<name>.js`）。该分支现在另带六个免登录的
+CC / 公有版权音乐源（ccMixter、维基共享资源、Jamendo、Free Music Archive、互联网档案馆、5sing）
+与一个优先走 GD 公开镜像拿匿名 FLAC 的网易云 EX 变体——把对应 `dev-plugin` 地址粘贴进「安装插件」
+即可安装。设置 → 插件 还提供 SAF
 `.js` 导入、两个示例插件、单插件日志与配置表单（`userVariables` → Keystore 加密，另有
 按域名的请求头规则用于 Cookie / 登录）。Cookie 与账号在装好后按插件配置——见插件详情页
 与 [docs/PLUGIN_API.md](docs/PLUGIN_API.md)。

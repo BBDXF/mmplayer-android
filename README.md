@@ -63,7 +63,10 @@ sources are **not** shipped — install them from URL: Settings → 网络 → �
 URL. A `github.com/<owner>/<repo>/blob/<ref>/<path>` link is rewritten to its
 `raw.githubusercontent.com` form; raw links pass through. HTTP(S) only, 30 s timeout,
 ≤ 1 MB. The reference source is the desktop mmplayer **dev-plugin** branch
-(`plugins/<name>.js`). Settings → 插件 also offers SAF `.js` import, the two sample
+(`plugins/<name>.js`). That branch now also carries six no-login CC/public-domain music
+sources (ccMixter, Wikimedia Commons, Jamendo, Free Music Archive, Internet Archive, 5sing)
+and a netease-ex variant that prefers a public GD-studio mirror for anonymous FLAC —
+install any of them by pasting their `dev-plugin` URL. Settings → 插件 also offers SAF `.js` import, the two sample
 plugins, per-plugin logs, and the config form (`userVariables` → Keystore-encrypted, plus
 per-domain header rules for cookies / logins). Cookies and accounts are configured per
 plugin after install — see the plugin detail page and
