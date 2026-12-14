@@ -114,11 +114,12 @@ class MusicDockPluginsTest {
         assertEquals("酷我热歌榜", cats[0].children[0].name)
 
         val page = PluginJson.page("mm.music.kuwo", js("music-kuwo.js", "JSON.stringify(plugin.recommend(1,'16'))", """
-            http.get=function(url){if(url.indexOf('bang/content?bangId=')<0)throw new Error('bad url '+url);return {status:200,headers:{},body:'<div data-music=\'{"id":"MUSIC_668801544","name":"慌啥子嘛","artist":"赵本山","album":"慌啥子嘛","pay":"16711935"}\'></div><div data-music=\'{"id":"MUSIC_567247828","name":"你有没有真的爱过我","artist":"阿图表妹","album":"你有没有真的爱过我","pay":"16711935"}\'></div>'};};
+            http.get=function(url){if(url.indexOf('kbangserver.kuwo.cn/ksong.s?')<0||url.indexOf('id=16')<0)throw new Error('bad url '+url);return {status:200,headers:{},body:'{"num":"300","musiclist":[{"id":"668801544","name":"慌啥子嘛","artist":"赵本山","album":"慌啥子嘛","song_duration":"204","pay":"16711935"},{"id":"567247828","name":"你有没有真的爱过我","artist":"阿图表妹","album":"你有没有真的爱过我","song_duration":"180","pay":"16711935"}]}'};};
         """.trimIndent()))
         assertEquals(2, page.items.size)
         assertEquals("慌啥子嘛", page.items[0].title)
         assertEquals("赵本山", page.items[0].artist)
+        assertTrue(page.hasMore)
     }
 
     // ---------- qqmusic: recommendation (rank categories + rank songs) ----------
