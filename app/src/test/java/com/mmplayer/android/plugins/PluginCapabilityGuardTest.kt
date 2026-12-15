@@ -4,15 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 /**
- * Pins the detection contract PluginManager's capability guards rely on, using the real
- * mm.music.audius fixture (a music plugin without `recommend`): the metadata probe must classify
- * search/getMediaSource as present and recommend as missing, and the guard's neutral page
- * value must round-trip through PluginJson.page as an empty page.
+ * Pins the detection contract PluginManager's capability guards rely on, using the built-in
+ * example_music.js fixture (a music plugin with only search/recommend/getMediaSource): the
+ * metadata probe must classify those three as present and every optional method it lacks as
+ * missing, and the guard's neutral page value must round-trip through PluginJson.page as an
+ * empty page.
  */
 class PluginCapabilityGuardTest {
     /** Same probe shape as PluginManager's METADATA_SCRIPT: a typeof check per optional method. */
     private fun metadataFromFixture(): PluginMetadata {
-        val probe = PluginScriptHarness.evaluate("music-audius.js", """
+        val probe = PluginScriptHarness.evaluate("example_music.js", """
             JSON.stringify({id:plugin.id,name:plugin.name,version:plugin.version,type:plugin.type,
               searchTypes:plugin.searchTypes,userVariables:plugin.userVariables,
               search:typeof plugin.search==='function',getMediaSource:typeof plugin.getMediaSource==='function',
@@ -25,14 +26,20 @@ class PluginCapabilityGuardTest {
         return PluginJson.metadata(probe)
     }
 
-    @Test fun audiusFixtureYieldsSearchAndMediaSourceButNoRecommend() {
-        val caps = metadataFromFixture().capabilities
+    @Test fun exampleMusicFixtureYieldsOnlySearchRecommendAndMediaSource() {
+        val metadata = metadataFromFixture()
+        assertEquals("example.music", metadata.id)
+        assertEquals("music", metadata.type)
+        val caps = metadata.capabilities
         assertTrue(caps.contains("search"))
+        assertTrue(caps.contains("recommend"))
         assertTrue(caps.contains("getMediaSource"))
-        assertTrue(caps.contains("getLyric")) // audius does provide its own-source lyrics
-        assertFalse(caps.contains("recommend")) // the missing method that crashed the recommend tab
+        assertFalse(caps.contains("getLyric")) // no own-source lyrics method
         assertFalse(caps.contains("getRecommendCategories"))
         assertFalse(caps.contains("getUserInfo"))
+        assertFalse(caps.contains("getAlbumInfo"))
+        assertFalse(caps.contains("getQualities"))
+        assertEquals(setOf("search", "recommend", "getMediaSource"), caps) // the probe yields exactly the declared methods
     }
 
     @Test fun neutralEmptyPageRoundTripsThroughPluginJsonPage() {
