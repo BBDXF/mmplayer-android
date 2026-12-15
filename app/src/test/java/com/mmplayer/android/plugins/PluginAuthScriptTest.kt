@@ -6,7 +6,7 @@ import org.junit.Test
 
 class PluginAuthScriptTest {
     @Test fun bilibiliEnvCookieEnablesFavoritesAndNeverLeaksCookieToCdnHeaders() {
-        val result = PluginScriptHarness.evaluate("bilibili.js", "JSON.stringify({categories:plugin.getRecommendCategories(),user:plugin.getUserInfo(),favorites:plugin.recommend(1,'my_favorites'),cdn:biliHeaders(null)})", """
+        val result = PluginScriptHarness.evaluate("music-bilibili.js", "JSON.stringify({categories:plugin.getRecommendCategories(),user:plugin.getUserInfo(),favorites:plugin.recommend(1,'my_favorites'),cdn:biliHeaders(null)})", """
             envData.cookie='SESSDATA=session-secret; bili_jct=csrf-secret; DedeUserID=42';
             storage.get=function(k){return k==='buvid'?{b3:'public3',b4:'public4'}:null;};
             http.get=function(url,headers){

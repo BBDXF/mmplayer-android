@@ -13,11 +13,11 @@ class PluginUrlBatchTest {
 
     @Test
     fun rawPluginUrlRewritesGitHubBlobUrls() {
-        assertEquals("https://raw.githubusercontent.com/o/r/main/plugins/bilibili.js",
-            PluginManager.rawPluginUrl("https://github.com/o/r/blob/main/plugins/bilibili.js"))
-        val raw = "https://raw.githubusercontent.com/o/r/main/plugins/bilibili.js"
+        assertEquals("https://raw.githubusercontent.com/o/r/main/plugins/music-bilibili.js",
+            PluginManager.rawPluginUrl("https://github.com/o/r/blob/main/plugins/music-bilibili.js"))
+        val raw = "https://raw.githubusercontent.com/o/r/main/plugins/music-bilibili.js"
         assertEquals(raw, PluginManager.rawPluginUrl(raw))
-        val other = "https://example.com/plugins/bilibili.js"
+        val other = "https://example.com/plugins/music-bilibili.js"
         assertEquals(other, PluginManager.rawPluginUrl(other))
     }
 }

@@ -20,8 +20,8 @@ class BilibiliPluginTest {
             context.evaluateString(scope, "var console={log:function(){},warn:function(){},error:function(){}};var env={get:function(){return null;},getAll:function(){return {};}};", "host", 1, null)
             val cookieHelper = javaClass.classLoader!!.getResourceAsStream("plugins/config_common.js")!!.bufferedReader().use { it.readText() }
             context.evaluateString(scope, cookieHelper, "config_common.js", 1, null)
-            val script = javaClass.classLoader!!.getResourceAsStream("plugins/bilibili.js")!!.bufferedReader().use { it.readText() }
-            context.evaluateString(scope, script, "bilibili.js", 1, null)
+            val script = javaClass.classLoader!!.getResourceAsStream("plugins/music-bilibili.js")!!.bufferedReader().use { it.readText() }
+            context.evaluateString(scope, script, "music-bilibili.js", 1, null)
             return Context.toString(context.evaluateString(scope, expression, "test", 1, null))
         } finally { Context.exit() }
     }
